@@ -1,0 +1,14 @@
+{
+  "name": "晨露学习打卡",
+  "short_name": "晨露打卡",
+  "description": "纯离线学习打卡工具：每日计划、计时打卡、数据看板与历史归档",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#3FBFA0",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

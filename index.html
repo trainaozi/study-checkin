@@ -7,6 +7,8 @@
 <meta name="description" content="纯离线学习打卡工具：每日计划、计时打卡、数据看板与历史归档，数据保存在本地浏览器。">
 <title>晨露学习打卡 · Study Check-in</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%233FBFA0'/%3E%3Cpath d='M18 33l9 9 19-19' stroke='white' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
 <style>
 /* ==========================================================================
    晨露学习打卡 · 样式层
@@ -1129,7 +1131,7 @@ table.tbl tbody tr:last-child td { border-bottom: none; }
 }
 .modal-title { font-size: 16.5px; font-weight: 700; margin-bottom: 4px; }
 .modal-sub { font-size: 12.5px; color: var(--muted); margin-bottom: 16px; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 9px; margin-top: 18px; }
+.modal-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
 
 #toast-root {
   position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
@@ -2422,6 +2424,347 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     store.meta = asObject(store.meta);
     delete store.meta.countdown;
     saveStore();
+  }
+
+  /* ---------------------------------------------------- 自动闹钟（本机页面内提醒）
+     存储于 store.meta.alarms（可选字段，不升版本，不进云同步白名单——
+     闹钟是本机设备调度，跨设备同步无意义且会互相覆盖）。
+     每个计划最多两个闹钟：id = planId + '|start' / planId + '|end'。
+     syncAlarms() 以 store.plans 为权威，做集合 diff 并跳过无效/过期/冲突项，
+     返回结构化处理结果供调用方提示。 */
+  var ALARM_KINDS = ['start', 'end'];
+  function alarmId(planId, kind) { return planId + '|' + kind; }
+
+  function sanitizeAlarm(a) {
+    a = asObject(a);
+    var id = asText(a.id, 120), planId = asText(a.planId, 60);
+    var kind = ALARM_KINDS.indexOf(a.kind) >= 0 ? a.kind : '';
+    var date = isDateKey(a.date) ? a.date : '', time = isTimeStr(a.time) ? a.time : '';
+    if (!id || !planId || !kind || !date || !time) return null;
+    return {
+      id: id, planId: planId, kind: kind, date: date, time: time,
+      subject: asText(a.subject, 40), task: asText(a.task, 400),
+      title: asText(a.title, 400),
+      firedDate: isDateKey(a.firedDate) ? a.firedDate : '',
+      createdAt: Number(a.createdAt) || Date.now()
+    };
+  }
+  function alarmsOf() {
+    var raw = asObject(store.meta && store.meta.alarms), out = {};
+    Object.keys(raw).forEach(function (k) {
+      var a = sanitizeAlarm(raw[k]);
+      if (a) out[a.id] = a;
+    });
+    return out;
+  }
+  function writeAlarms(map) {
+    store.meta = asObject(store.meta);
+    store.meta.alarms = map;
+    saveStore();
+  }
+
+  /** 某计划是否存在今天或之后的适用日（daily 恒真；weekly 看未来 7 天；once 看指定日期） */
+  function planHasFutureDay(plan, t) {
+    var rep = asObject(plan.repeat), type = rep.type;
+    if (type === 'once') return isDateKey(rep.date) && rep.date >= t;
+    if (type === 'daily') return true;
+    if (type === 'weekly') {
+      var wds = asArray(rep.weekdays);
+      for (var i = 0; i < 7; i++) {
+        var k = shiftDays(t, i);
+        if (wds.indexOf(weekdayOf(k)) >= 0 && (!isDateKey(rep.since) || k >= rep.since)) return true;
+      }
+    }
+    return false;
+  }
+  /** 计划级跳过原因；返回 '' 表示可设置闹钟 */
+  function planAlarmSkipReason(plan, t) {
+    if (!plan) return '计划不存在';
+    if (!plan.startTime || !plan.endTime) return '缺少开始或结束时间';
+    if (!isTimeStr(plan.startTime) || !isTimeStr(plan.endTime)) return '时间格式无效（需 HH:MM）';
+    if (timeToMin(plan.endTime) <= timeToMin(plan.startTime)) return '结束时间不晚于开始时间';
+    if (!planHasFutureDay(plan, t)) return '计划已过期（无未来适用日期）';
+    return '';
+  }
+  /** 某计划某类闹钟的目标日期：今天时刻已过时，重复计划顺延到下一适用日，单次计划视为过期 */
+  function alarmTargetDate(plan, kind, t, nowMin) {
+    var rep = asObject(plan.repeat), time = kind === 'start' ? plan.startTime : plan.endTime;
+    var past = (timeToMin(time) < nowMin); // 当前这一分钟仍算有效，避免 HH:MM:00~59 保存时被顺延到明天
+    if (rep.type === 'once') {
+      if (!isDateKey(rep.date) || rep.date < t || (rep.date === t && past)) return '';
+      return rep.date;
+    }
+    var d = t;
+    if (past) d = shiftDays(t, 1);
+    if (rep.type === 'daily') return d;
+    if (rep.type === 'weekly') {
+      var wds = asArray(rep.weekdays);
+      for (var i = 0; i < 7; i++) {
+        var k = shiftDays(d, i);
+        if (wds.indexOf(weekdayOf(k)) >= 0 && (!isDateKey(rep.since) || k >= rep.since)) return k;
+      }
+    }
+    return '';
+  }
+
+  /** 同步全部闹钟，返回 {created, updated, removed, skipped, conflicts, total}
+     幂等：相同 id 且内容未变不写盘；计划增删改后调用即可自动收敛。 */
+  function syncAlarms() {
+    var t = today();
+    var d = new Date();
+    var nowMin = d.getHours() * 60 + d.getMinutes();
+    var prev = alarmsOf(), next = {}, occ = {};
+    var res = { created: [], updated: [], removed: [], skipped: [], conflicts: [], total: 0 };
+
+    var plans = sortPlansByTime(asArray(store.plans));
+    plans.forEach(function (p) {
+      var reason = planAlarmSkipReason(p, t);
+      if (reason) {
+        ALARM_KINDS.forEach(function (kind) {
+          res.skipped.push({ planId: p.id, task: p.task, kind: kind, reason: reason });
+        });
+        return;
+      }
+      ALARM_KINDS.forEach(function (kind) {
+        var date = alarmTargetDate(p, kind, t, nowMin);
+        if (!date) {
+          res.skipped.push({ planId: p.id, task: p.task, kind: kind, reason: '提醒时刻已过' });
+          return;
+        }
+        var time = kind === 'start' ? p.startTime : p.endTime;
+        var slot = date + ' ' + time + '|' + kind;
+        if (occ[slot]) {
+          res.conflicts.push({
+            planId: p.id, task: p.task, kind: kind, date: date, time: time,
+            with: occ[slot].planId, withTask: occ[slot].task,
+            reason: '与「' + occ[slot].task + '」的' + (kind === 'start' ? '开始' : '结束') +
+              '提醒时间冲突（' + date + ' ' + time + '）'
+          });
+          return;
+        }
+        var id = alarmId(p.id, kind);
+        var old = prev[id];
+        var a = {
+          id: id, planId: p.id, kind: kind, date: date, time: time,
+          subject: p.subject || '未分类', task: p.task,
+          title: (kind === 'start' ? '开始提醒' : '结束提醒') + '：' + p.task,
+          firedDate: old && old.firedDate === date ? old.firedDate : '',
+          createdAt: old ? old.createdAt : Date.now()
+        };
+        occ[slot] = a;
+        next[id] = a;
+        if (!old) res.created.push(id);
+        else if (old.date !== a.date || old.time !== a.time || old.task !== a.task ||
+                 old.subject !== a.subject || old.title !== a.title || old.kind !== a.kind) res.updated.push(id);
+      });
+    });
+    Object.keys(prev).forEach(function (id) {
+      if (!next[id]) res.removed.push(id);
+    });
+    var changed = !!(res.created.length || res.updated.length || res.removed.length);
+    // 清理已触发的旧 firedDate 不影响内容；只有真实增删变更时才写盘
+    if (changed) writeAlarms(next);
+    res.total = Object.keys(next).length;
+    return res;
+  }
+  /** 清空闹钟（清空全部数据时调用） */
+  function clearAlarms() {
+    if (!store.meta || !store.meta.alarms) return;
+    store.meta.alarms = {};
+    saveStore();
+  }
+  /* ---------------------------------------------------- 主动提醒：声音 + 系统通知
+     单文件 PWA 不依赖外部音频文件：Web Audio 合成三声双音提示，并配合浏览器
+     系统通知（后台标签页也能察觉）+ 页面内 toast + 移动端振动。
+     浏览器自动播放策略要求用户手势解锁 AudioContext，armAlarmAudio() 在首次点击
+     或打开「自动闹钟」授权时调用。 */
+  var alarmAudioCtx = null;
+  var ALARM_GRACE_MIN = 5; // 后台节流/冻结时允许补响的分钟窗口
+  var lastAlarmFire = null;
+
+  function armAlarmAudio() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      if (!alarmAudioCtx) alarmAudioCtx = new AC();
+      if (alarmAudioCtx.state === 'suspended' && alarmAudioCtx.resume) alarmAudioCtx.resume();
+      return true;
+    } catch (e) { return false; }
+  }
+  function playAlarmSound() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      if (!alarmAudioCtx) alarmAudioCtx = new AC();
+      var ctx = alarmAudioCtx;
+      if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+      var now = ctx.currentTime;
+      [0, 0.28, 0.56].forEach(function (offset, i) {
+        var osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(i === 2 ? 1046.5 : 880, now + offset);
+        gain.gain.setValueAtTime(0.0001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.28, now + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.16);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(now + offset); osc.stop(now + offset + 0.18);
+      });
+      return true;
+    } catch (e) { return false; }
+  }
+  /* ---------- 系统通知：优先 Service Worker 的 registration.showNotification() ----------
+     Windows 10 通知中心由 Service Worker 通知接管；直接 new Notification() 在部分
+     浏览器 / PWA 场景下不会进入右下角通知栏，仅保留为不支持 SW 时的降级通道。 */
+  var alarmSWReg = null;
+  var alarmSWPromise = null;
+  var alarmSWFailed = false;
+  var alarmNotifyChannel = 'none';
+
+  function alarmSecureContext() {
+    return typeof location !== 'undefined' &&
+      (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+  }
+  function alarmServiceWorkerSupported() {
+    return typeof navigator !== 'undefined' && !!navigator.serviceWorker && alarmSecureContext();
+  }
+  function alarmSWStatus() {
+    if (!alarmSecureContext()) return 'insecure';
+    if (!alarmServiceWorkerSupported()) return 'unsupported';
+    if (alarmSWReg) return 'ready';
+    return alarmSWFailed ? 'failed' : 'registering';
+  }
+  function registerAlarmServiceWorker() {
+    if (!alarmServiceWorkerSupported()) return Promise.resolve(null);
+    if (alarmSWReg) return Promise.resolve(alarmSWReg);
+    if (alarmSWPromise) return alarmSWPromise;
+    alarmSWPromise = navigator.serviceWorker.register('./sw.js', { scope: './' })
+      .then(function (reg) {
+        alarmSWReg = reg;
+        alarmSWFailed = false;
+        return reg;
+      })
+      .catch(function () {
+        alarmSWFailed = true;
+        return null;
+      })
+      .then(function (reg) { alarmSWPromise = null; return reg; });
+    return alarmSWPromise;
+  }
+  function alarmNotifySupported() { return typeof Notification !== 'undefined'; }
+  function alarmNotifyPermission() {
+    return alarmNotifySupported() ? Notification.permission : 'unsupported';
+  }
+  /** 由用户主动点击调用：先注册 Service Worker，再申请系统通知权限，同时解锁音频上下文 */
+  function requestAlarmNotify() {
+    armAlarmAudio();
+    if (!alarmNotifySupported()) return Promise.resolve('unsupported');
+    return registerAlarmServiceWorker().then(function () {
+      if (Notification.permission === 'granted') return 'granted';
+      return Promise.resolve(Notification.requestPermission()).then(function (p) {
+        if (p === 'granted') toast('系统通知已开启，闹钟到点会显示在系统通知栏', 'ok');
+        return p;
+      });
+    }).catch(function () { return 'denied'; });
+  }
+  /** 通知参数：icon 让 Win10 通知栏以「晨露学习打卡」应用图标展示 */
+  function alarmNotificationOptions(a, msg) {
+    return {
+      body: msg,
+      icon: './icon-192.png',
+      badge: './icon-192.png',
+      tag: 'study-alarm-' + (a && a.id ? a.id : 'test'),
+      requireInteraction: true,
+      renotify: true,
+      silent: false,
+      vibrate: [200, 100, 200],
+      data: { url: './index.html#/checkin' }
+    };
+  }
+  /** 发出系统通知：优先 registration.showNotification()，失败时降级 new Notification() */
+  function fireAlarmNotification(a, msg) {
+    if (!alarmNotifySupported() || Notification.permission !== 'granted') {
+      alarmNotifyChannel = 'none';
+      return null;
+    }
+    var title = '⏰ 晨露学习打卡';
+    var opt = alarmNotificationOptions(a, msg);
+    if (alarmSWReg && typeof alarmSWReg.showNotification === 'function') {
+      try {
+        var p = alarmSWReg.showNotification(title, opt);
+        alarmNotifyChannel = 'service-worker';
+        if (p && typeof p.catch === 'function') {
+          p.catch(function () {
+            try {
+              var n = new Notification(title, opt);
+              if (n && n.close) n.close();
+            } catch (e) { }
+          });
+        }
+        return { sw: true, promise: p };
+      } catch (e) { /* 落到下方降级 */ }
+    }
+    try {
+      var n2 = new Notification(title, opt);
+      alarmNotifyChannel = 'legacy';
+      n2.onclick = function () {
+        try { window.focus(); } catch (e) { }
+        if (location.hash !== '#/checkin') location.hash = '#/checkin';
+        n2.close();
+      };
+      return n2;
+    } catch (e) {
+      alarmNotifyChannel = 'none';
+      return null;
+    }
+  }
+  /** 主动发一条测试通知，用于确认系统通知栏已连通 */
+  function testAlarmNotification() {
+    return requestAlarmNotify().then(function (perm) {
+      if (perm !== 'granted') return false;
+      return !!fireAlarmNotification(
+        { id: 'test-' + Date.now() },
+        '系统通知已连通：闹钟到点会显示在 Windows 右下角通知栏'
+      );
+    });
+  }
+  /** 单个闹钟的主动提醒：声音 + 系统通知 + 页面提示 + 振动 */
+  function fireAlarm(a) {
+    var msg = '⏰ ' + (a.kind === 'start' ? '开始' : '结束') + '提醒：' + a.task + '（' + a.time + '）';
+    var sound = playAlarmSound();
+    var notice = fireAlarmNotification(a, msg);
+    try { toast(msg, 'ok'); } catch (e) { }
+    try {
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    } catch (e) { }
+    lastAlarmFire = {
+      at: Date.now(), id: a.id, planId: a.planId, kind: a.kind,
+      message: msg, sound: sound, notification: !!notice,
+      notificationChannel: alarmNotifyChannel
+    };
+    return lastAlarmFire;
+  }
+  /** 到点检查：每秒由 boot 的计时循环调用；同一天同一闹钟只响一次，
+      后台节流漏掉整分钟时在 ALARM_GRACE_MIN 窗口内补响。 */
+  function tickAlarms() {
+    var t = today(), d = new Date();
+    var nowMin = d.getHours() * 60 + d.getMinutes();
+    var hhmm = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    var map = alarmsOf();
+    // 跨天未同步时先收敛一次，保证 a.date 指向今天（保留原有触发条件语义）
+    var stale = Object.keys(map).some(function (id) { return map[id].date < t; });
+    if (stale) { syncAlarms(); map = alarmsOf(); }
+    var touched = false, fired = [];
+    Object.keys(map).forEach(function (id) {
+      var a = map[id];
+      if (a.firedDate === t || a.date !== t || a.time > hhmm) return;
+      if (nowMin - timeToMin(a.time) > ALARM_GRACE_MIN) return;
+      a.firedDate = t;
+      touched = true;
+      fired.push(a);
+      fireAlarm(a);
+    });
+    if (touched) writeAlarms(map);
+    return fired;
   }
 
   /** 用一份原始数据对象（如备份文件）整体替换当前内存中的 store。
@@ -3839,6 +4182,17 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     aheadOf: aheadOf, setAhead: setAhead,
     // 首页目标倒计时
     goalOf: goalOf, setGoal: setGoal, clearGoal: clearGoal, sanitizeCountdown: sanitizeCountdown,
+    // 自动闹钟（本机页面内提醒）
+    syncAlarms: syncAlarms, clearAlarms: clearAlarms, alarmsOf: alarmsOf,
+    tickAlarms: tickAlarms, planAlarmSkipReason: planAlarmSkipReason,
+    armAlarmAudio: armAlarmAudio, playAlarmSound: playAlarmSound,
+    requestAlarmNotify: requestAlarmNotify, alarmNotifyPermission: alarmNotifyPermission,
+    alarmNotifySupported: alarmNotifySupported, testAlarmNotification: testAlarmNotification,
+    alarmSecureContext: alarmSecureContext, alarmServiceWorkerSupported: alarmServiceWorkerSupported,
+    registerAlarmServiceWorker: registerAlarmServiceWorker, alarmSWStatus: alarmSWStatus,
+    alarmNotifyChannelOf: function () { return alarmNotifyChannel; },
+    lastAlarmFireOf: function () { return lastAlarmFire; },
+    ALARM_GRACE_MIN: ALARM_GRACE_MIN,
     // 计时
     timerElapsed: timerElapsed, startTimer: startTimer, pauseTimer: pauseTimer, clearTimer: clearTimer,
     // 主题
@@ -3869,6 +4223,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       store.meta = asObject(store.meta);
       store.meta.lastOpen = today();
       saveStore();
+      if (syncAlarms().skipped.length) { /* 跳过原因由「闹钟设置」入口集中展示，避免首屏刷屏 */ }
 
       window.addEventListener('hashchange', navigate);
       if (!location.hash) location.hash = '#/home';
@@ -3881,9 +4236,31 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         saveStore();
       }
 
-      // 每秒刷新计时显示
+      // 首次用户手势解锁提示音；切回前台时补检后台节流漏掉的闹钟
+      document.addEventListener('click', function unlockAlarmAudio() {
+        armAlarmAudio();
+        document.removeEventListener('click', unlockAlarmAudio);
+      });
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) tickAlarms();
+      });
+      window.addEventListener('focus', function () { tickAlarms(); });
+
+      // 注册 Service Worker，使闹钟经 registration.showNotification() 进入系统通知栏
+      registerAlarmServiceWorker();
+      if (typeof navigator !== 'undefined' && navigator.serviceWorker &&
+          navigator.serviceWorker.addEventListener) {
+        navigator.serviceWorker.addEventListener('message', function (e) {
+          if (e.data && e.data.type === 'alarm-goto-checkin' && location.hash !== '#/checkin') {
+            location.hash = '#/checkin';
+          }
+        });
+      }
+
+      // 每秒刷新计时显示 + 到点检查闹钟
       timerTick = setInterval(function () {
         if (store.timer && store.timer.running) App.syncTimerUI();
+        tickAlarms();
       }, 1000);
 
       // 跨天自动切换（保留历史，生成新的一天）
@@ -3893,6 +4270,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           watchDay = today();
           ensureDay(watchDay);
           saveStore();
+          syncAlarms(); // 跨天重算闹钟日期，否则 a.date !== today 导致永久不响
           toast('新的一天开始了，今日内容已重置', 'ok');
           navigate();
         }
@@ -4817,6 +5195,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return '<div class="plan-list-top">' +
       '<div class="card-head"><div class="card-title"><span class="dot sec"></span>计划列表</div>' +
       '<div class="card-head-right"><span class="card-desc">' + list.length + ' 条</span>' +
+      '<button class="btn btn-sm" data-act="alarm-sync">' + ic('ic-clock', 14) + '自动闹钟</button>' +
       '<button class="btn btn-sm" data-act="plan-tpl-download">' + ic('ic-download', 14) + '模板</button>' +
       '<button class="btn btn-sm" data-act="plan-import">' + ic('ic-plus', 14) + '导入</button>' +
       '</div></div>' +
@@ -4886,6 +5265,100 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     return grid;
   }
+
+  /* ---------------- 自动闹钟：结果提示与手动同步入口 ---------------- */
+  function alarmToast(res) {
+    if (!res) return;
+    var parts = [];
+    if (res.created.length) parts.push('新增 ' + res.created.length);
+    if (res.updated.length) parts.push('更新 ' + res.updated.length);
+    if (res.removed.length) parts.push('移除 ' + res.removed.length);
+    var msg = '闹钟已同步' + (parts.length ? '：' + parts.join(' / ') : '（无变更）');
+    if (res.conflicts.length) msg += ' · 冲突 ' + res.conflicts.length;
+    if (res.skipped.length) msg += ' · 跳过 ' + res.skipped.length;
+    A.toast(msg, 'ok');
+  }
+  function openAlarmModal() {
+    var res = A.syncAlarms();
+    var map = A.alarmsOf();
+    var alarms = Object.keys(map).map(function (k) { return map[k]; })
+      .sort(function (a, b) { return (a.date + a.time).localeCompare(b.date + b.time); });
+    var stat = '<div class="chip-row">' +
+      '<span class="tag">新增 ' + res.created.length + '</span>' +
+      '<span class="tag">更新 ' + res.updated.length + '</span>' +
+      '<span class="tag">移除 ' + res.removed.length + '</span>' +
+      '<span class="tag">跳过 ' + res.skipped.length + '</span>' +
+      '<span class="tag">冲突 ' + res.conflicts.length + '</span>' +
+      '<span class="tag">当前 ' + res.total + ' 个</span></div>';
+    var skipSeen = {}, skipRows = res.skipped.filter(function (s) {
+      var k = s.planId + '|' + s.reason;
+      if (skipSeen[k]) return false;
+      skipSeen[k] = 1; return true;
+    }).map(function (s) {
+      return '<div class="hint">· ' + esc(s.task || s.planId) + '：' + esc(s.reason) + '</div>';
+    }).join('');
+    var conflictRows = res.conflicts.map(function (c) {
+      return '<div class="hint">· ' + esc(c.task) + '：' + esc(c.reason) + '</div>';
+    }).join('');
+    var alarmRows = alarms.length ? alarms.map(function (a) {
+      return '<div class="today-item"><div class="today-item-main">' +
+        '<div class="today-item-title">' + esc(a.title) + '</div>' +
+        '<div class="today-item-sub">' + esc(a.date) + ' ' + esc(a.time) + ' · ' + esc(a.subject) +
+        (a.firedDate === A.today() ? ' · 今日已提醒' : '') + '</div></div></div>';
+    }).join('') : '<div class="hint">暂无闹钟</div>';
+    var swStatus = A.alarmSWStatus();
+    var swHint = !A.alarmSecureContext()
+      ? '当前以 file:// 打开，无法使用系统通知栏；请通过 https:// 网站或 localhost 访问。'
+      : (swStatus === 'ready'
+        ? '系统通知走 Service Worker（registration.showNotification），可显示在 Windows 右下角通知栏。'
+        : (swStatus === 'unsupported'
+          ? '当前浏览器不支持 Service Worker，系统通知将降级为页面通知。'
+          : 'Service Worker 尚未就绪（' + swStatus + '），刷新页面后重试。'));
+    var perm = A.alarmNotifyPermission();
+    A.openModal({
+      title: '自动闹钟设置',
+      sub: '按计划起止时间自动创建开始与结束提醒 · 计划增删改时自动同步',
+      body: stat +
+        '<div class="form-row"><label class="lbl">本次处理结果</label>' +
+        (skipRows || conflictRows
+          ? (skipRows ? '<div class="hint">跳过原因：</div>' + skipRows : '') +
+            (conflictRows ? '<div class="hint">时间冲突：</div>' + conflictRows : '')
+          : '<div class="hint">全部计划均已成功设置，无跳过或冲突。</div>') + '</div>' +
+        '<div class="form-row"><label class="lbl">当前闹钟（' + alarms.length + '）</label>' +
+        '<div class="today-items-list">' + alarmRows + '</div></div>' +
+        '<div class="hint">到点会播放提示音、发出系统通知并弹出页面提醒（移动端可振动）；' +
+        swHint + ' 建议点「测试系统通知」确认 Windows 通知栏已弹出。' +
+        '页面完全关闭时无法提醒，请保持页面打开（哪怕在后台）；' +
+        '同一时刻多个计划仅保留先排到的一个，避免重复提醒；' +
+        '缺少时间、格式无效、结束不晚于开始或已过期的计划会被跳过。</div>' +
+        '<div class="modal-foot">' +
+        '<button type="button" class="btn" data-act="alarm-test-sound">试听提示音</button>' +
+        (perm === 'granted'
+          ? '<button type="button" class="btn" data-act="alarm-test-notify">测试系统通知</button>' +
+            '<span class="tag">系统通知已开启</span>'
+          : '<button type="button" class="btn" data-act="alarm-notify"' +
+            (perm === 'unsupported' ? ' disabled' : '') + '>开启系统通知</button>') +
+        '<button type="button" class="btn btn-primary" data-act="modal-close">知道了</button></div>'
+    });
+  }
+  ACT['alarm-sync'] = function () { A.armAlarmAudio(); openAlarmModal(); };
+  ACT['alarm-test-sound'] = function () {
+    A.armAlarmAudio();
+    var ok = A.playAlarmSound();
+    A.toast(ok ? '提示音已播放' : '当前浏览器不支持声音提示', ok ? 'ok' : 'warn');
+  };
+  ACT['alarm-notify'] = function () {
+    A.requestAlarmNotify().then(function (p) {
+      if (p === 'denied') A.toast('系统通知被拒绝，请在浏览器设置中允许通知', 'warn');
+      openAlarmModal();
+    });
+  };
+  ACT['alarm-test-notify'] = function () {
+    A.testAlarmNotification().then(function (ok) {
+      A.toast(ok ? '测试通知已发出，请查看右下角系统通知栏' : '系统通知未授权，请先在浏览器设置中允许通知',
+        ok ? 'ok' : 'warn');
+    });
+  };
 
   ACT['plan-tpl-download'] = function () {
     if (typeof window.XLSX === 'undefined') { A.toast('Excel 库未加载，请刷新重试', 'warn'); return; }
@@ -6454,6 +6927,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       A.toast('计划已添加', 'ok');
     }
     A.save();
+    alarmToast(A.syncAlarms());
     ui.form = defaultForm();
     refreshPlanForm();
     refreshPlanList();
@@ -6488,6 +6962,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       S.plans = S.plans.filter(function (x) { return x.id !== id; });
       if (S.timer && S.timer.planId === id) A.clearTimer();
       A.save();
+      alarmToast(A.syncAlarms());
       if (ui.form && ui.form.id === id) ui.form = defaultForm();
       refreshPlanForm();
       refreshPlanList();
@@ -6797,6 +7272,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     };
     S.plans.push(plan);
     A.save();
+    alarmToast(A.syncAlarms());
     A.closeModal();
     A.toast('临时任务已添加', 'ok');
     if (!S.timer) A.startTimer(plan.id, t);
@@ -7105,6 +7581,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       // 章节完成索引与小节完成状态都基于 days，清空后必须失效，否则界面仍显示旧进度
       if (A.invalidateDoneIndex) A.invalidateDoneIndex();
       if (A.invalidatePlanMemo) A.invalidatePlanMemo();
+      if (A.clearAlarms) A.clearAlarms();
       if (A.invalidateDailyAvgMemo) A.invalidateDailyAvgMemo();
       if (A.ui) { A.ui.form = null; A.ui.itemsState = null; A.ui.finishState = null; A.ui.etaAssoc = null; A.ui.etaAssocSel = null; }
       try { localStorage.removeItem(A.STORE_KEY); } catch (e) { }
