@@ -1922,7 +1922,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     { key: 'home', label: '首页', icon: 'ic-home', title: '今日概览', sub: '一眼看清今天要做什么、做了多少' },
     { key: 'checkin', label: '打卡', icon: 'ic-check', title: '学习打卡', sub: '与每日计划联动，计时记录每一次专注' },
     { key: 'plan', label: '计划', icon: 'ic-plan', title: '每日计划', sub: '维护计划模板，填写今日学习具体项目' },
-    { key: 'import', label: '导入', icon: 'ic-book', title: '导入计划', sub: '从 Excel 导入章节计划，跟踪各小节完成进度' },
+    { key: 'import', label: '导入', icon: 'ic-book', title: '导入大纲', sub: '从 Excel 导入章节大纲，跟踪各小节完成进度' },
     { key: 'dashboard', label: '看板', icon: 'ic-chart', title: '数据看板', sub: '科目分布、时长趋势与掌握程度统计' },
     { key: 'history', label: '历史', icon: 'ic-history', title: '历史记录', sub: '完整打卡明细，支持筛选与 CSV 导出' }
   ];
@@ -2084,8 +2084,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       createdAt: Date.now(),
       updatedAt: Date.now(),
       plans: [],
-      /* 导入的章节计划库：[{id, title, sections:[{id, title, estMin}], createdAt, updatedAt}]
-         每次导入一份 Excel 生成一个 chapter（一份章节计划），支持多份并存 */
+      /* 导入的章节大纲库：[{id, title, sections:[{id, title, estMin}], createdAt, updatedAt}]
+         每次导入一份 Excel 生成一个 chapter（一份章节大纲），支持多份并存 */
       chapters: [],
       days: {},
       records: [],
@@ -2214,7 +2214,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     };
   }
 
-  /** 归一化导入的章节计划：{id, title, sections:[{id,title,estMin}], note, createdAt, updatedAt} */
+  /** 归一化导入的章节大纲：{id, title, sections:[{id,title,estMin}], note, createdAt, updatedAt} */
   function sanitizeChapter(ch) {
     ch = asObject(ch);
     var title = asText(ch.title, 80).trim();
@@ -2846,7 +2846,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       sections: secs
     };
   }
-  /** 章节计划整体完成进度：每章 {id,title,subject,total,done,totalMin,doneMin,pct,sections:[{id,title,estMin,done,lastDate}]}
+  /** 章节大纲整体完成进度：每章 {id,title,subject,total,done,totalMin,doneMin,pct,sections:[{id,title,estMin,done,lastDate}]}
       pct 为按小节 estMin 的时间占比完成度（一位小数百分比）。 */
   function chaptersProgress() {
     return store.chapters.map(chapterProgress);
@@ -3178,7 +3178,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   /* ---------------------------------------------------- 明日规划：预计完成时间自动预填
-     复用导入计划页同一套 nodeETAs() 排期结果（scheduleChain / planScheduleMin / 5 分钟空白），
+     复用导入大纲页同一套 nodeETAs() 排期结果（scheduleChain / planScheduleMin / 5 分钟空白），
      把「已导入的章节与时长」+「已关联或已选择的计划」映射到单个计划的预计完成时间。
      返回对象与视图层 etaBadgeHTML 完全兼容；任何空值都有默认，调用方无需判空。
      ne 可传入已算好的 nodeETAs() 结果，避免逐卡片重复推算。 */
@@ -3194,7 +3194,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     };
     if (!plan) return fallback;
     ne = ne || nodeETAs();
-    /* ① 导入计划页「关联计划」里显式勾选了该计划的节点（subj:/ch:/sec:）：
+    /* ① 导入大纲页「关联计划」里显式勾选了该计划的节点（subj:/ch:/sec:）：
        取这些节点中最晚的完成日期，代表该计划所绑定内容的整体完成时间。 */
     var hits = [];
     var np = asObject(store.nodePlans);
@@ -3211,7 +3211,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       return hits[0];
     }
     /* ② 未显式关联（或关联节点尚不可估算）：按科目取学科级 ETA，
-       与导入计划页学科头徽标完全一致 —— effectiveNodePlanIds 内部已有
+       与导入大纲页学科头徽标完全一致 —— effectiveNodePlanIds 内部已有
        「按 plan.subject 自动匹配」的回退，因此无需手动关联也能给出预填值。 */
     return ne.bySubject[plan.subject] || fallback;
   }
@@ -4502,9 +4502,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var text = A.aheadOf(key, plan.id);
     var nItems = A.itemTotalCount(key, plan.id);
     var rel = A.relDayLabel(key) || A.fmtDateCN(key);
-    /* 预计完成时间：直接复用导入计划页的 nodeETAs() + etaBadgeHTML()，
+    /* 预计完成时间：直接复用导入大纲页的 nodeETAs() + etaBadgeHTML()，
        计算方式、字段格式（YYYY-MM-DD 周X）、展示规则三处完全一致。
-       只读预填、实时同源，不写入存储 —— 保证永远与导入计划页显示的值一致。 */
+       只读预填、实时同源，不写入存储 —— 保证永远与导入大纲页显示的值一致。 */
     var eta = A.planEtaFor(plan.id, ne);
     var etaValue = eta.etaDateISO || '';
     /* 未来日期的具体项目用只读形态展示（withCheck=false）：
@@ -4524,7 +4524,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       ' data-ahead-eta-plan="' + esc(plan.id) + '" data-ahead-eta-date="' + esc(key) + '"' +
       ' value="' + esc(etaValue) + '" placeholder="暂无预计完成时间">' +
       etaBadgeHTML(eta) +
-      '<div class="hint">按「导入计划」页同一套排期口径（计划时段预留 ' + A.PLAN_BUFFER_MIN +
+      '<div class="hint">按「导入大纲」页同一套排期口径（计划时段预留 ' + A.PLAN_BUFFER_MIN +
       ' 分钟空白）自动推算；未导入章节、未关联计划或暂不可估算时留空。</div>' +
       '</div>' +
       itemsHTML +
@@ -4549,7 +4549,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var today = A.today();
     var key = aheadKeyOf();
     ui.aheadDate = key;
-    // 与导入计划页共用一次排期结果，逐卡片复用，避免 N 次重复推算
+    // 与导入大纲页共用一次排期结果，逐卡片复用，避免 N 次重复推算
     var ne = A.nodeETAs();
     var plans = A.sortPlansByTime(A.plansOfDay(key));
     // 「已安排」= 写了规划文本 或 选了具体项目，二者任一即算这一项已规划
@@ -4578,7 +4578,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       '</div></div>' +
       '<div class="bar-track" style="height:10px"><div class="bar-fill" id="ahead-bar-fill" style="width:' + Math.max(2, pct).toFixed(1) +
       '%;background:linear-gradient(90deg,var(--primary),var(--secondary))"></div></div>' +
-      '<div class="card-desc" style="margin-top:8px">每张卡片的「预计完成时间」按「导入计划」页同一套排期口径自动预填，' +
+      '<div class="card-desc" style="margin-top:8px">每张卡片的「预计完成时间」按「导入大纲」页同一套排期口径自动预填，' +
       '未导入章节或未关联计划时留空。点「选择具体项目」可像今天打卡一样从章节里挑小节或手动补充；' +
       '按日期独立保存，到那天会自动出现在打卡页。这里只做规划，不会产生打卡记录，也不影响今天的打卡数据。</div>' +
       '</div>';
@@ -4844,27 +4844,65 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
      模板为「周课表网格」：A 列=时间(如 7:30-8:10)，B~H 列=周一~周日。
      每个非空格子 = 一条按该星期重复的周计划；科目可用「科目·任务」写法指定。
      ================================================================ */
+  /* 从当前运行的计划数据(S.plans)动态生成周课表网格，纯读取、不写存储：
+     - 时段 = startTime-endTime（A 列），按 A.sortPlansByTime 统一顺序排布
+     - 生效星期：daily → 周一~周日；weekly → repeat.weekdays；once → 执行日期对应星期
+     - 单元格 = 「科目·任务」（未分类则只写任务），同一时段格内多计划用「；」连接
+     - I 列备注单次计划的日期，避免周课表丢失 once 的日期信息（I 列不参与导入解析） */
+  function planTemplateGrid() {
+    var plans = A.sortPlansByTime(S.plans);
+    var slots = [], bySlot = {};
+    plans.forEach(function (p) {
+      var slot = padTime(p.startTime) + '-' + padTime(p.endTime);
+      var rep = p.repeat || {}, days;
+      if (rep.type === 'daily') days = [0, 1, 2, 3, 4, 5, 6];
+      else if (rep.type === 'weekly') days = (rep.weekdays || []).slice();
+      else if (rep.type === 'once' && A.isDateKey(rep.date)) days = [A.weekdayOf(rep.date)];
+      else days = [0, 1, 2, 3, 4, 5, 6]; // 旧数据/异常值兜底
+      if (!bySlot[slot]) { bySlot[slot] = { slot: slot, cells: {}, notes: [] }; slots.push(slot); }
+      var label = (p.subject && p.subject !== '未分类') ? (p.subject + '·' + p.task) : p.task;
+      days.forEach(function (wd) {
+        if (!bySlot[slot].cells[wd]) bySlot[slot].cells[wd] = [];
+        bySlot[slot].cells[wd].push(label);
+      });
+      if (rep.type === 'once' && A.isDateKey(rep.date)) {
+        bySlot[slot].notes.push(p.task + ' @ ' + rep.date);
+      }
+    });
+
+    var grid = [
+      ['每日计划模板 · 周课表（由当前计划动态生成，可直接修改后导入）', '', '', '', '', '', '', '', ''],
+      ['时间', '周一', '周二', '周三', '周四', '周五', '周六', '周日', '']
+    ];
+    var wdOrder = [1, 2, 3, 4, 5, 6, 0]; // B~H = 周一~周日
+    slots.forEach(function (slot) {
+      var g = bySlot[slot], row = [g.slot];
+      wdOrder.forEach(function (wd) { row.push((g.cells[wd] || []).join('；')); });
+      row.push(g.notes.length ? '单次：' + g.notes.join('；') : '');
+      grid.push(row);
+    });
+    if (!slots.length) {
+      grid.push(['', '', '', '', '', '', '', '', '← 当前暂无计划，请从本行起填写任务']);
+    }
+    return grid;
+  }
+
   ACT['plan-tpl-download'] = function () {
     if (typeof window.XLSX === 'undefined') { A.toast('Excel 库未加载，请刷新重试', 'warn'); return; }
-    /* 布局：第 1 行标题(合并 A1:H1) → 第 2 行表头 → 第 3 行示例 → 第 4 行起由用户填写。
-       I 列只放提示文字，不在表头里，导入解析时不会被当成星期列。
+    /* 布局：第 1 行标题(合并 A1:H1) → 第 2 行表头 → 第 3 行起为当前计划动态数据。
+       I 列只放备注，不在表头里，导入解析时不会被当成星期列。
        注：内联的 SheetJS 为社区版 0.18.5，写不出字体/底色等单元格样式，
        因此可读性靠结构（标题行、列宽、行高、两列对照的说明表）而非颜色实现。 */
-    var grid = [
-      ['学习计划模板 · 周课表（每行一个时间段，格子里填当天任务）', '', '', '', '', '', '', '', ''],
-      ['时间', '周一', '周二', '周三', '周四', '周五', '周六', '周日', ''],
-      ['07:30-08:10', '背新词① 60个', '背新词① 60个', '背新词① 60个', '背新词① 60个', '背新词① 60个', '背新词① 60个', '', '← 示例行，导入前请整行删除']
-    ];
+    var grid = planTemplateGrid();
     var ws = window.XLSX.utils.aoa_to_sheet(grid);
     ws['!cols'] = [{ wch: 15 }, { wch: 17 }, { wch: 17 }, { wch: 17 }, { wch: 17 }, { wch: 17 }, { wch: 17 }, { wch: 17 }, { wch: 30 }];
-    ws['!rows'] = [{ hpt: 28 }, { hpt: 22 }, { hpt: 20 }];
+    ws['!rows'] = [{ hpt: 28 }, { hpt: 22 }];
     ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 7 } }];
 
-    // 说明改成「要点 / 说明」两列对照表，比整段长句更好扫读
     var helpRows = [
-      ['学习计划模板 · 填写说明', ''],
+      ['每日计划模板 · 填写说明', ''],
       ['要点', '说明'],
-      ['表格结构', '第 1 行标题、第 2 行表头（时间 / 周一~周日）、第 3 行示例；请从第 4 行开始填写。'],
+      ['表格结构', '第 1 行标题、第 2 行表头（时间 / 周一~周日）、第 3 行起为当前计划；可直接修改后重新导入。'],
       ['每行含义', '一行 = 一个时间段。A 列填起止时间，B~H 列分别对应周一至周日。'],
       ['时间格式', '开始-结束，半角减号，如 7:30-8:10；写成 9:00 也会自动补成 09:00。'],
       ['填写任务', '在对应日期的格子里填写当天任务，如「高数新课」；格子留空则该天不导入。'],
@@ -4872,7 +4910,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       ['合并规则', '同一任务（科目 + 任务 + 起止时间完全相同）在多个星期出现，且这些星期连续或等间隔（周一~周六、周一/三/五）时，合并为一条计划，显示为「每周一~六」。'],
       ['不会合并', '任务名或内嵌数量不同（如「背新词① 60个」与「复习旧词②120个」）、起止时间不同、星期零散无规律（如只有周一和周四）。'],
       ['自动去重', '库中已存在的（科目 + 任务 + 时间 + 星期 完全相同）自动跳过，重复导入不会重复添加。'],
-      ['示例行', '第 3 行为示例，导入前请整行删除；即使没删除也会自动跳过。'],
+      ['单次计划', '按执行日期落在对应星期列，日期记在 I 列备注；重新导入会按该星期生成周计划。'],
       ['导入后', '可在「每日计划」页编辑、删除每条计划。']
     ];
     var ws2 = window.XLSX.utils.aoa_to_sheet(helpRows);
@@ -4883,8 +4921,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var wb = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(wb, ws, '学习计划');
     window.XLSX.utils.book_append_sheet(wb, ws2, '填写说明');
-    window.XLSX.writeFile(wb, '学习计划模板.xlsx');
-    A.toast('模板已下载，填写后导入', 'ok');
+    window.XLSX.writeFile(wb, '每日计划模板.xlsx');
+    A.toast('已导出当前 ' + S.plans.length + ' 条计划到「每日计划模板.xlsx」', 'ok');
   };
 
   ACT['plan-import'] = function () {
@@ -4918,8 +4956,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
   // 周课表网格 → 候选计划 + 错误行。列：0=时间，1~7=周一~周日（周日索引 0）。
   function parsePlanGrid(rows) {
-    var errors = [], plans = [], skippedExample = 0;
-    if (!rows || !rows.length) return { plans: plans, errors: ['文件为空或无法读取'], skippedExample: 0 };
+    var errors = [], plans = [];
+    if (!rows || !rows.length) return { plans: plans, errors: ['文件为空或无法读取'] };
     // 定位表头：含「时间」且含星期列
     var hIdx = -1, head = null, timeCol = 0, wdCols = {};
     var wdMap = { '周一': 1, '周二': 2, '周三': 3, '周四': 4, '周五': 5, '周六': 6, '周日': 0 };
@@ -4933,18 +4971,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       }
       if (hasTime && hasWeek) { hIdx = i; head = r; break; }
     }
-    if (hIdx < 0) { errors.push('未找到表头行（首行应包含「时间」与「周一」~「周日」）'); return { plans: plans, errors: errors, skippedExample: 0 }; }
+    if (hIdx < 0) { errors.push('未找到表头行（首行应包含「时间」与「周一」~「周日」）'); return { plans: plans, errors: errors }; }
     for (var hc = 0; hc < head.length; hc++) {
       var ht = String(head[hc] || '').trim();
       if (/时间/.test(ht)) timeCol = hc;
       if (wdMap.hasOwnProperty(ht)) wdCols[wdMap[ht]] = hc;
     }
-    if (!Object.keys(wdCols).length) { errors.push('表头缺少星期列（周一~周日）'); return { plans: plans, errors: errors, skippedExample: 0 }; }
-    var exSig = JSON.stringify({
-      time: '07:30-08:10',
-      cells: [[1, '背新词① 60个'], [2, '背新词① 60个'], [3, '背新词① 60个'],
-        [4, '背新词① 60个'], [5, '背新词① 60个'], [6, '背新词① 60个']]
-    });
+    if (!Object.keys(wdCols).length) { errors.push('表头缺少星期列（周一~周日）'); return { plans: plans, errors: errors }; }
     for (var ri = hIdx + 1; ri < rows.length; ri++) {
       var row = rows[ri] || [];
       var timeStr = String(row[timeCol] || '').trim();
@@ -4954,8 +4987,6 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         if (v) cells.push({ wd: Number(wd), v: v });
       });
       if (!cells.length) continue; // 整行无任务：视为空行，跳过，不计错误
-      var sig = JSON.stringify({ time: timeStr, cells: cells.map(function (x) { return [x.wd, x.v]; }) });
-      if (sig === exSig) { skippedExample++; continue; } // 模板自带示例行，自动跳过
       var times = parseTimeRange(timeStr);
       if (!times) { errors.push('第 ' + (ri + 1) + ' 行：时间格式错误（应为 7:30-8:10）'); continue; }
       cells.forEach(function (cell) {
@@ -4968,7 +4999,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         plans.push({ subject: subject, task: task, startTime: times[0], endTime: times[1], weekday: cell.wd });
       });
     }
-    return { plans: plans, errors: errors, skippedExample: skippedExample };
+    return { plans: plans, errors: errors };
   }
 
   /* ---------- 同任务合并：把「同一任务在多个星期出现」聚成一条计划 ----------
@@ -5029,12 +5060,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   function existingWeeklyKeys() {
     var set = {};
     S.plans.forEach(function (p) {
-      if (p.repeat && p.repeat.type === 'weekly') {
-        var sk = p.subject, tk = p.task, st = padTime(p.startTime), et = padTime(p.endTime);
-        (p.repeat.weekdays || []).forEach(function (w) {
-          set[sk + '|' + tk + '|' + st + '|' + et + '|' + w] = 1;
-        });
-      }
+      if (!p.repeat) return;
+      // daily 覆盖周一~周日、once 覆盖执行日对应星期：导出后重新导入不应新增重复计划
+      var days = p.repeat.type === 'weekly' ? (p.repeat.weekdays || [])
+        : (p.repeat.type === 'daily' ? [0, 1, 2, 3, 4, 5, 6]
+          : (p.repeat.type === 'once' && A.isDateKey(p.repeat.date) ? [A.weekdayOf(p.repeat.date)] : []));
+      var sk = p.subject, tk = p.task, st = padTime(p.startTime), et = padTime(p.endTime);
+      days.forEach(function (w) {
+        set[sk + '|' + tk + '|' + st + '|' + et + '|' + w] = 1;
+      });
     });
     return set;
   }
@@ -5080,8 +5114,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           });
           if (added) A.save();
           showPlanImportResult({
-            added: added, dup: dup, errors: res.errors,
-            skippedExample: res.skippedExample, mergedGroups: mg.mergedGroups
+            added: added, dup: dup, errors: res.errors, mergedGroups: mg.mergedGroups
           });
           if (added || dup) { refreshPlanList(); A.renderNav(); }
         }
@@ -5097,7 +5130,6 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var msg = '成功添加 <b>' + r.added + '</b> 条计划' +
       (r.mergedGroups ? '（其中合并 <b>' + r.mergedGroups + '</b> 组同任务为区间计划）' : '') +
       (r.dup ? '，跳过重复 <b>' + r.dup + '</b> 个星期' : '') +
-      (r.skippedExample ? '，跳过示例 <b>' + r.skippedExample + '</b> 行' : '') +
       (r.errors.length ? '，<b style="color:var(--warn)">' + r.errors.length + '</b> 行有误' : '') + '。';
     var errHtml = r.errors.length
       ? '<div class="hint" style="margin:12px 0 6px">以下行未能导入：</div>' +
@@ -5145,12 +5177,12 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var rangeChips = [[7, '近 7 天'], [30, '近 30 天'], [90, '近 90 天'], [0, '全部']].map(function (c) {
       return '<button class="chip' + (n === c[0] ? ' active' : '') + '" data-act="dash-range" data-v="' + c[0] + '">' + c[1] + '</button>';
     }).join('');
-    /* 统计图标：由页面底部空状态卡迁移到「章节计划完成进度 / 预计完成时间」上方，
+    /* 统计图标：由页面底部空状态卡迁移到「章节大纲完成进度 / 预计完成时间」上方，
        作为这两项内容的视觉引导。挂在已有的 .chip-row（flex + flex-wrap）行内，
        不新增块级行、不改 mb-16 间距，窄屏换行行为沿用原 chip-row。 */
     var statLead = '<span class="dash-stat-lead" aria-hidden="true">📊</span>';
 
-    // 章节计划完成进度——仅展示已完成的章节小节，按 学科 → 大章 分组汇总。
+    // 章节大纲完成进度——仅展示已完成的章节小节，按 学科 → 大章 分组汇总。
     // 完成数据来自 store.days[].done，与「打卡记录」相互独立，故无论区间内有无打卡记录都应展示。
     var subjProg = A.subjectsProgress();
     var chapDash = '';
@@ -5164,16 +5196,16 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       var doneTreeHTML = doneTreesHTML(subjProg);
       if (doneTreeHTML) {
         chapDash = '<div class="card rise mb-16" style="--d:.04s">' +
-          '<div class="card-head"><div class="card-title"><span class="dot sec"></span>章节计划完成进度</div>' +
+          '<div class="card-head"><div class="card-title"><span class="dot sec"></span>章节大纲完成进度</div>' +
           '<span class="card-desc">已完成 ' + doneSecs + '/' + totalSecs + ' 节 · 时长 ' + allPct.toFixed(1) + '%</span>' +
           '<a class="btn btn-sm" href="#/import">详情</a></div>' +
           doneTreeHTML +
           '</div>';
       } else {
         chapDash = '<div class="card rise mb-16" style="--d:.04s">' +
-          '<div class="card-head"><div class="card-title"><span class="dot sec"></span>章节计划完成进度</div>' +
+          '<div class="card-head"><div class="card-title"><span class="dot sec"></span>章节大纲完成进度</div>' +
           '<span class="card-desc">仅展示已完成的章节</span></div>' +
-          '<div class="hint" style="padding:4px 4px 12px">还没有已完成的章节小节。去「今日学习」勾选完成，进度会在这里汇总；完整计划见「导入计划」页。</div>' +
+          '<div class="hint" style="padding:4px 4px 12px">还没有已完成的章节小节。去「今日学习」勾选完成，进度会在这里汇总；完整大纲见「导入大纲」页。</div>' +
           '</div>';
       }
     }
@@ -5237,7 +5269,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       '<div class="chip-row mb-16">' + statLead + rangeChips + '</div>' +
       '<div class="grid grid-kpi mb-16">' + kpis.map(kpi).join('') + '</div>' +
 
-      /* 统计图表区：KPI + 4 张图表 + 科目投入排行统一排在「章节计划完成进度 / 预计完成时间」之前，
+      /* 统计图表区：KPI + 4 张图表 + 科目投入排行统一排在「章节大纲完成进度 / 预计完成时间」之前，
          先看区间统计再看长期计划进度；两张计划卡自身结构与进度数据均不变。 */
       '<div class="grid grid-2 mb-16">' +
       '<div class="card rise" style="--d:.06s">' +
@@ -5694,8 +5726,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       '<span class="eta-sub">' + sub + '</span>' +
     '</div>';
   }
-  /** 导入计划页：每个学科一个独立的 .tree-card 容器框，内嵌完整树（含已完成/未完成），可删除章节。
-      学科头右侧显示预计完成日期（ETA）与「关联计划」入口。满足「所有计划仅在导入计划页完整查看」且增强各学科的视觉区分度。 */
+  /** 导入大纲页：每个学科一个独立的 .tree-card 容器框，内嵌完整树（含已完成/未完成），可删除章节。
+      学科头右侧显示预计完成日期（ETA）与「关联计划」入口。满足「所有计划仅在导入大纲页完整查看」且增强各学科的视觉区分度。 */
   function importTreesHTML(subjects) {
     if (!subjects || !subjects.length) return '';
     var ne = A.nodeETAs();
@@ -5711,7 +5743,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }).join('');
   }
 
-  /** 看板「章节计划完成进度」每章的完成态 / 开合态记忆。
+  /** 看板「章节大纲完成进度」每章的完成态 / 开合态记忆。
       key = 学科|章节 id；allDone 用于检测「未全部完成 → 全部完成」的跃变，
       open 记录用户期望的开合（含手动操作），避免重渲染覆盖用户选择。 */
   var doneChapState = {};
@@ -5721,7 +5753,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return ch.sections.length > 0 && ch.sections.every(function (s) { return !!s.done; });
   }
 
-  /** 数据看板「章节计划完成进度」：仅展示已完成的章节小节，按 学科 → 大章 分组。
+  /** 数据看板「章节大纲完成进度」：仅展示已完成的章节小节，按 学科 → 大章 分组。
       学科头 / 大章头 显示「完成 X/Y 节 · 时长 Z%」，每条已完成小节列出名称、学习时长、完成日期。
       全完成章节自动收起并给标题加删除线；只在状态跃变的那一帧自动收起，不影响手动开合。 */
   function doneTreesHTML(subjects) {
@@ -5776,7 +5808,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   /** 数据看板「预计完成时间」卡片：默认只展示「学科 → 大章」（章级），各章下的小节折叠隐藏；
-      顶部提供「一键展开/收起」按钮（与导入计划页一致），展开后查看各小节 ETA 与关联入口。 */
+      顶部提供「一键展开/收起」按钮（与导入大纲页一致），展开后查看各小节 ETA 与关联入口。 */
   function etaCardHTML() {
     var ne = A.nodeETAs();
     if (!ne.subjects.length) return '';
@@ -5817,13 +5849,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   /* ================================================================
-     导入计划页
+     导入大纲页
      ================================================================ */
   function renderImport(root) {
     var chapters = A.chaptersAll();
     var subjProg = A.subjectsProgress();
     var head = '<div class="card rise mb-16" style="--d:0s">' +
-      '<div class="card-head"><div class="card-title"><span class="dot"></span>导入 Excel 计划</div>' +
+      '<div class="card-head"><div class="card-title"><span class="dot"></span>导入 Excel 大纲</div>' +
       '<span class="card-desc">学科 → 大章 → 小节 → 预计时长</span></div>' +
       '<div class="card-desc" style="margin-bottom:12px">下载模板填写后上传，或直接上传符合格式的 .xlsx（首行表头：学科 / 大章 / 小节 / 时长；学科可选，留空则按文件名归类，时长为分钟整数）。同一大章名自动归为一章。</div>' +
       '<div class="chip-row">' +
@@ -5834,7 +5866,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var body;
     if (!chapters.length) {
       body = emptyState({
-        emoji: '📥', title: '还没有导入章节计划',
+        emoji: '📥', title: '还没有导入章节大纲',
         desc: '点击上方「上传 Excel 导入」，或先下载模板了解格式。导入后可在「每日计划」的今日项目里选择小节并勾选完成。',
         action: '<div class="chip-row" style="justify-content:center">' +
           '<button class="btn btn-sm" data-act="tpl-download">' + ic('ic-download', 16) + '下载模板</button></div>'
@@ -5871,12 +5903,12 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return m ? Math.round(parseFloat(m[1])) : 0;
   }
 
-  /** 从文件名推导学科：去掉扩展名与「计划/导入/模板/表」等通用词、数字、空白 */
+  /** 从文件名推导学科：去掉扩展名与「计划/大纲/导入/模板/表」等通用词、数字、空白 */
   function subjectFromName(name) {
     if (!name) return '未分类';
     var s = String(name)
       .replace(/\.(xlsx?|csv)$/i, '')
-      .replace(/计划|导入|模板|表/g, '')
+      .replace(/计划|大纲|导入|模板|表/g, '')
       .replace(/\d+/g, '')
       .replace(/[\s_·\-]+/g, '')
       .trim();
@@ -5961,7 +5993,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         var ws = wb.Sheets[wb.SheetNames[0]];
         var rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
         var list = parsePlanRows(rows, file.name);
-        if (!list) { A.toast('未能解析出章节计划，请检查格式（首行应为：学科/大章/小节/时长，学科可留空）', 'warn'); return; }
+        if (!list) { A.toast('未能解析出章节大纲，请检查格式（首行应为：学科/大章/小节/时长，学科可留空）', 'warn'); return; }
         var total = 0;
         list.forEach(function (ch) { total += ch.sections.length; A.addChapter(ch); });
         A.toast('已导入 ' + list.length + ' 章 · 共 ' + total + ' 个小节', 'ok');
@@ -6122,7 +6154,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
               : '<div class="est-ok">✓ 可在计划时段内完成</div>') + '</div>';
     }
 
-    var noCh = allChapters.length ? '' : '<div class="hint" style="margin-bottom:10px">还没有导入章节计划，去「导入计划」页上传 Excel。也可先用下方手动补充添加项目。</div>';
+    var noCh = allChapters.length ? '' : '<div class="hint" style="margin-bottom:10px">还没有导入章节大纲，去「导入大纲」页上传 Excel。也可先用下方手动补充添加项目。</div>';
 
     return noCh +
       '<div class="form-row"><label class="lbl">学科（与计划科目对应）</label>' + subjSelect + '</div>' +
@@ -6316,12 +6348,12 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     if (!el) return;
     el.classList.toggle('open');
     n.classList.toggle('open');
-    /* 看板「章节计划完成进度」：记住用户手动开合，后续重渲染原样沿用，
+    /* 看板「章节大纲完成进度」：记住用户手动开合，后续重渲染原样沿用，
        不因该章仍是全完成态而再次强制收起。其它树不带此属性，行为不变。 */
     var k = n.getAttribute('data-done-chap');
     if (k && doneChapState[k]) doneChapState[k].open = n.classList.contains('open');
   };
-  /** 导入计划页：一键展开/收起整棵计划树（学科、大章、小节一次性开合） */
+  /** 导入大纲页：一键展开/收起整棵计划树（学科、大章、小节一次性开合） */
   ACT['tree-toggle-all'] = function (n) {
     var box = $('#import-list');
     if (!box) return;
@@ -6593,7 +6625,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     rerenderCurrent();
   };
 
-  /* ---------- 导入计划 ---------- */
+  /* ---------- 导入大纲 ---------- */
   ACT['tpl-download'] = function () {
     if (typeof window.XLSX === 'undefined') { A.toast('Excel 库未加载', 'warn'); return; }
     var aoa = [
@@ -6609,8 +6641,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var ws = window.XLSX.utils.aoa_to_sheet(aoa);
     ws['!cols'] = [{ wch: 12 }, { wch: 16 }, { wch: 32 }, { wch: 14 }];
     var wb = window.XLSX.utils.book_new();
-    window.XLSX.utils.book_append_sheet(wb, ws, '学习计划');
-    window.XLSX.writeFile(wb, '学习计划导入模板.xlsx');
+    window.XLSX.utils.book_append_sheet(wb, ws, '学习大纲');
+    window.XLSX.writeFile(wb, '学习大纲导入模板.xlsx');
     A.toast('模板已下载，填写后上传导入', 'ok');
   };
   ACT['import-upload'] = function () { var inp = $('#import-file'); if (inp) inp.click(); };
@@ -6638,7 +6670,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var ch = A.chapterById(id);
     if (!ch) return;
     A.confirmModal({
-      title: '删除这份章节计划？', danger: true, okText: '删除',
+      title: '删除这份章节大纲？', danger: true, okText: '删除',
       sub: ch.title + ' · ' + ch.sections.length + ' 个小节',
       body: '<div class="card-desc">已勾选的完成记录会保留在历史中，但章节库将移除。</div>'
     }, function () {
@@ -7055,7 +7087,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     A.confirmModal({
       title: '清空全部数据？', danger: true, okText: '确认清空',
       body: '<div class="card-desc">将删除 ' + S.records.length + ' 条打卡记录、' + S.plans.length +
-        ' 条计划、' + S.chapters.length + ' 份章节计划与全部归档，且无法撤销。建议先「备份 JSON」。</div>'
+        ' 条计划、' + S.chapters.length + ' 份章节大纲与全部归档，且无法撤销。建议先「备份 JSON」。</div>'
     }, function () {
       // 仅清空内存中的全部数据并重渲染界面，不再刷新页面。
       // 旧实现在移除数据后会 location.reload()，刷新会使云同步模块进入“锁定”状态，
