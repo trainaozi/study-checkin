@@ -115,6 +115,8 @@
   --grad-timer: linear-gradient(105deg, var(--primary-soft), #EAF4FF);
   --grad-running: linear-gradient(120deg, #0E3A31 0%, #164F42 55%, #1B6E5B 100%);
   --grad-running-bar: linear-gradient(90deg, #6FDCC0 0%, #A8ECD9 100%);
+  /* 目标倒计时：暖珊瑚浅底，与英雄卡薄荷渐变、计时卡深墨绿区分开 */
+  --grad-goal: linear-gradient(120deg, #FFF5EC 0%, #FFEFE4 100%);
   /* 深底卡上的前景组：--run-fg 主文字 / -2 次要文字 / -veil* 半透明块底（标签、按钮、进度槽）
      / --run-hi 高亮点（计时数字、圆点）。整组跟着主题换，规则里不许直接写白色。 */
   --run-fg: #FFFFFF;
@@ -718,6 +720,23 @@ label.lbl .req { color: var(--secondary-ink); margin-left: 2px; }
 .home-running .timer-value { font-size: 30px; }
 .home-run-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 
+/* ===== 首页「目标倒计时」 =====
+   首页预留的独立一行，位于计时卡之后、英雄区之前；暖珊瑚浅底，
+   与英雄卡的薄荷渐变、计时卡的深墨绿拉开层次，亮/暗主题同一套语言。 */
+.home-goal { margin-bottom: 16px; background-image: var(--grad-goal); border-color: var(--line-coral); }
+.home-goal .card-title .dot { background: var(--secondary); }
+.home-goal-body { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; flex-wrap: wrap; }
+.home-goal-line { font-size: 15px; font-weight: 700; color: var(--ink); line-height: 1.5; word-break: break-word; }
+.home-goal-num {
+  display: inline-block; margin: 0 2px; font-size: 26px; font-weight: 800; line-height: 1;
+  color: var(--secondary-ink); font-variant-numeric: tabular-nums; vertical-align: -2px;
+}
+.home-goal-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.home-goal-empty { font-size: 12.5px; color: var(--ink-2); line-height: 1.7; }
+.home-goal-empty b { color: var(--secondary-ink); }
+.home-goal.is-expired .home-goal-num { color: var(--muted); }
+.home-goal.is-expired .card-title .dot { background: var(--muted); }
+
 /* ===== 首页整体：字体层级 / 英雄区 / 右栏自适应 ===== */
 .home-hi { font-size: 20px; font-weight: 700; letter-spacing: -.2px; line-height: 1.4; color: var(--ink); }
 .home-sub { margin-top: 8px; line-height: 1.85; }
@@ -969,6 +988,14 @@ label.lbl .req { color: var(--secondary-ink); margin-left: 2px; }
 .ahead-form .textarea { min-height: 64px; }
 .ahead-tip { font-size: 11.5px; color: var(--muted); margin-top: 5px; }
 .ahead-tip.saved { color: var(--primary-dark); font-weight: 600; }
+
+/* 明日规划：预计完成时间自动预填（复用导入计划页同款 .eta-badge，卡片内改为左对齐） */
+.ahead-eta { margin-top: 10px; }
+.ahead-eta .lbl { display: block; }
+.ahead-eta .input { margin-top: 5px; }
+.ahead-eta .eta-badge { align-items: flex-start; text-align: left; margin-top: 9px; gap: 3px; }
+.ahead-eta .eta-badge .eta-sub { text-align: left; white-space: normal; line-height: 1.45; }
+.ahead-eta .hint { margin-top: 9px; }
 
 /* 打卡卡片 */
 .checkin-card { position: relative; }
@@ -1242,6 +1269,7 @@ table.tbl tbody tr:last-child td { border-bottom: none; }
 @media (max-width: 420px) {
   .timer-value { font-size: 22px; }
   .home-running .timer-value { font-size: 26px; }
+  .home-goal-num { font-size: 22px; }
   .btn { padding: 8px 13px; }
   /* 窄屏收窄时间色块，给任务名留出足够宽度，避免换行溢出 */
   .plan-item.rise.home-task { padding-left: 78px; }
@@ -1555,6 +1583,7 @@ html.theme-dark {
   --grad-timer: linear-gradient(105deg, #193330 0%, #182434 100%);
   --grad-running: linear-gradient(120deg, #10372E 0%, #17594A 58%, #1F7561 100%);
   --grad-running-bar: linear-gradient(90deg, #6FDCC0 0%, #A8ECD9 100%);
+  --grad-goal: linear-gradient(120deg, #2C211B 0%, #2A231E 100%);
   --run-fg: #EAF7F2;
   --run-fg-2: rgba(234, 247, 242, .82);
   --run-veil: rgba(255, 255, 255, .12);
@@ -2002,6 +2031,14 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
      保证各页面完成度统计有统一基准、口径一致。
      ============================================================ */
   var DEFAULT_PLAN_MINUTES = 60;
+  /** 每个计划时段固定预留的空白分钟：不参与任何任务安排（45 分钟计划最多只排 40 分钟）。 */
+  var PLAN_BUFFER_MIN = 5;
+  /** 单个计划时段的「可安排时长」= 有效时段 − 预留空白，下限 0。
+      与 planRequiredMin 的区别：后者是完成度口径的「计划时段时长」，不扣空白；
+      排期与 ETA 一律只用 planScheduleMin，避免「显示 45 分钟却按 45 分钟排满」。 */
+  function planScheduleMin(plan) {
+    return Math.max(0, planRequiredMin(plan) - PLAN_BUFFER_MIN);
+  }
   /** 单个计划的「所需时间」（分钟）。优先取计划时段 endTime−startTime；无效/缺失时用默认权重。 */
   function planRequiredMin(plan) {
     plan = plan || {};
@@ -2245,6 +2282,16 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     };
   }
 
+  /** 目标倒计时：存 store.meta.countdown = {title, date, updatedAt}，属于可选字段，不升 schema 版本。
+      日期必须真实存在（走 isDateKey），标题限 24 字；任一项缺失即视为未设置。 */
+  function sanitizeCountdown(c) {
+    c = asObject(c);
+    var title = asText(c.title, 24).trim();
+    var date = String(c.date == null ? '' : c.date).trim();
+    if (!title || !isDateKey(date)) return null;
+    return { title: title, date: date, updatedAt: Number(c.updatedAt) || 0 };
+  }
+
   /** 版本迁移：v1 (dailyFocus 平铺) → v2 (days 按日期归档) → v3 (chapters + days 结构化项目) */
   function migrate(data) {
     var v = Number(data.version) || 1;
@@ -2302,6 +2349,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       if (isDateKey(k)) store.days[k] = sanitizeDay(days[k], k);
     });
     store.timer = sanitizeTimer(data.timer);
+    // meta 是自由对象：只清洗倒计时，其余字段原样保留
+    var cd = sanitizeCountdown(store.meta.countdown);
+    if (cd) store.meta.countdown = cd;
+    else delete store.meta.countdown;
     var tombs = asObject(data.tombstones);
     store.tombstones = {
       plans: tombMap(tombs.plans),
@@ -2355,6 +2406,22 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       App.toast('保存失败：本地存储空间不足或被限制', 'warn');
       return false;
     }
+  }
+
+  /* ------------------------------------------------ 首页目标倒计时 */
+  function goalOf() { return sanitizeCountdown(store.meta && store.meta.countdown); }
+  function setGoal(title, date) {
+    var cd = sanitizeCountdown({ title: title, date: date, updatedAt: Date.now() });
+    if (!cd) return null;
+    store.meta = asObject(store.meta);
+    store.meta.countdown = cd;
+    saveStore();
+    return cd;
+  }
+  function clearGoal() {
+    store.meta = asObject(store.meta);
+    delete store.meta.countdown;
+    saveStore();
   }
 
   /** 用一份原始数据对象（如备份文件）整体替换当前内存中的 store。
@@ -2863,23 +2930,40 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
   /** 兼容旧名：设置某学科的绑定计划 */
   function setSubjectPlans(subject, planIds) { setNodePlans('subject', subject, planIds); }
-  /** 一组计划ID在指定日期的「计划投入分钟」= 当日适用时段之和
-   *  memo: 同一 (计划集合, 日期) 在一次 ETA 推算里会被大量重复查询——例如
-   *  「每天 60 分钟的单计划」被 50 个小节共享时，原本要做 50×84 次全表遍历。
-   *  缓存以计划集合签名 + 日期为键，随 plans 变更整体失效。 */
-  var planMinMemo = {};
-  function invalidatePlanMemo() { planMinMemo = {}; }
+  /** 一组计划ID在指定日期的「计划投入分钟」= 当日各适用时段【可安排时长】之和（每个时段已扣 5 分钟空白）。
+   *  memo: 同一 (计划集合, 日期) 在一次 ETA 推算里会被大量重复查询，缓存随 plans 变更整体失效。 */
+  var planMinMemo = {}, planSlotMemo = {};
+  function invalidatePlanMemo() { planMinMemo = {}; planSlotMemo = {}; }
+  /** 某组计划在指定日期的时段列表：按开始时间升序，每项 {planId,startTime,endTime,cap}。
+      cap = 该时段可安排分钟（已扣预留空白）；cap<=0 的时段直接丢弃，不参与排期。
+      排期引擎以「时段」而不是「当天总分钟」为最小容器，才能保证任务不跨时段零头拼接。 */
+  function planSlotCapsOnForIds(planIds, key) {
+    var ids = asArray(planIds);
+    if (!ids.length || !isDateKey(key)) return [];
+    var memoKey = ids.join(',') + '|' + key;
+    var hit = planSlotMemo[memoKey];
+    if (hit !== undefined) return hit.slice();
+    var list = [];
+    for (var i = 0; i < ids.length; i++) {
+      var p = planById(ids[i]);
+      if (p && planAppliesTo(p, key)) list.push(p);
+    }
+    list.sort(planTimeCompare);
+    var caps = [];
+    list.forEach(function (x) {
+      var cap = planScheduleMin(x);
+      if (cap > 0) caps.push({ planId: x.id, startTime: x.startTime, endTime: x.endTime, cap: cap });
+    });
+    planSlotMemo[memoKey] = caps.slice();
+    return caps;
+  }
   function planMinOnForIds(planIds, key) {
     var ids = asArray(planIds);
     if (!ids.length || !isDateKey(key)) return 0;
     var memoKey = ids.join(',') + '|' + key;
     var hit = planMinMemo[memoKey];
     if (hit !== undefined) return hit;
-    var sum = 0;
-    for (var i = 0; i < ids.length; i++) {
-      var p = planById(ids[i]);
-      if (p && planAppliesTo(p, key)) sum += planRequiredMin(p);
-    }
+    var sum = planSlotCapsOnForIds(ids, key).reduce(function (s, x) { return s + x.cap; }, 0);
     planMinMemo[memoKey] = sum;
     return sum;
   }
@@ -2923,39 +3007,103 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var d = Math.round((db.getTime() - da.getTime()) / 86400000);
     return d < 0 ? 0 : d;
   }
-  /** 逐节连续排期：按传入顺序（文档顺序）把每节所需的学时，从一条连续时间游标起逐节消耗每日可用学习时长。
-      要点（解决「单节跨多日 / 一日多节 / 连续无重叠」）：
-      - 维护 (curDate, avail)：avail 为 curDate 当天【剩余】可用分钟，被上一节消耗后结转给下一节（同计划同天则不重叠）。
-      - 某节剩余 > 0：从 curDate 当天的 avail 起扣，不足则顺延到下一天并重算该天可用时长；完成日 = 最后一节消耗到的日期。
-      - 某节 done(剩余0)：不消耗、游标不动，起止都 = 当前 curDate。
-      - 某节无计划(no-plan)/窗口内无法完成(far)：不出具体日期，游标不动，下游继续沿用最近有效日期。
-      返回与 items 等长的数组：[{startDate, etaDate, status, dailyAvgMin, estDays}]（日期为 Date 对象，etaDate 可能为 null） */
+  /** 逐任务连续排期：按传入顺序把每个任务安排进【一个个完整的计划时段】，而不是当天的总分钟池。
+      排期契约（2026-11-24 修订）：
+      - 时段容量 cap = 计划时段时长 − PLAN_BUFFER_MIN(5)，每个时段固定预留 5 分钟空白，不参与安排
+        （45 分钟计划最多安排 40 分钟）。cap<=0 的时段视为不存在。
+      - 同一天内多个计划按开始时间升序作为多个独立时段；跨天逐日推进（窗口上限 730 天）。
+      - 【不承接零头】当前时段放不下整个任务时，其剩余空白一律丢弃，任务整体移到后续时段开始；
+        即使空闲 10 分钟，也不把 60 分钟任务的前 10 分钟塞进当前时段。
+      - 【超半才拆分】只有当任务总时长 > 单个时段「一半可用时长」(cap/2) 时，才允许从某个
+        全新时段的开头开始拆分，逐段填满；否则任务必须整体落在一个时段里，找不到就判定为 far。
+        例：60 分钟任务从后续 45 分钟计划(cap=40)开始 → 先排 40 分钟，剩 20 分钟放到再下一个时段。
+      - 拆分许可对一个任务只判定一次并全程沿用，避免后续遇到不同容量的时段时规则自相矛盾。
+      返回与 items 等长的数组：[{startDate, etaDate, status, dailyAvgMin, estDays, segments}]，
+      segments 每项 {date, planId, startTime, endTime, cap, min}；各段 min 之和恒等于任务总时长。 */
   function scheduleChain(items) {
     var horizon = 730;
     var cur = today();
-    var dayKey = null, avail = 0, planKey = '__';
+    var curPlanKey = null;      // 当前时段游标所对应的计划集合
+    var caps = [], slotIdx = -1, slotLeft = 0;
+    var daysScanned = 0;        // 单任务跨天数，超窗口判 far
+
+    function resetDay(ids, dateKey) {
+      cur = dateKey;
+      caps = planSlotCapsOnForIds(ids, dateKey);
+      slotIdx = -1; slotLeft = 0;
+    }
+    /** 打开下一个【全新】时段；当天用完则逐日找下一个有时段的日期。 */
+    function openNextSlot(ids) {
+      slotIdx++;
+      while (slotIdx >= caps.length) {
+        if (++daysScanned > horizon) return false;
+        resetDay(ids, shiftDays(cur, 1));
+        slotIdx = 0;
+      }
+      slotLeft = caps[slotIdx].cap;
+      return true;
+    }
+
     return items.map(function (it) {
       var pk = asArray(it.planIds).join(',');
       var avg = nodeDailyAvgMinFor(it.planIds);
-      var start = cur;
       if (it.remaining <= 0) {
-        return { startDate: cur, etaDate: cur, status: 'done', dailyAvgMin: 0, estDays: 0 };
+        return { startDate: cur, etaDate: cur, status: 'done', dailyAvgMin: 0, estDays: 0, segments: [] };
       }
       if (asArray(it.planIds).length === 0) {
-        return { startDate: cur, etaDate: null, status: 'no-plan', dailyAvgMin: 0, estDays: null };
+        return { startDate: cur, etaDate: null, status: 'no-plan', dailyAvgMin: 0, estDays: null, segments: [] };
       }
-      // 进入新的一天，或计划发生变化时，重算当天可用时长（天级容量仍按当日适用计划计算）
-      if (dayKey !== cur || planKey !== pk) { dayKey = cur; planKey = pk; avail = planMinOnForIds(it.planIds, cur); }
-      var need = it.remaining, guard = 0;
-      while (need > 0 && guard <= horizon) {
-        guard++;
-        if (avail <= 0) { cur = shiftDays(cur, 1); dayKey = cur; planKey = pk; avail = planMinOnForIds(it.planIds, cur); }
-        var take = Math.min(need, avail); need -= take; avail -= take;
+      /* 计划集合变化：不同节点绑定不同计划，时段池不能共用，从当前日期的该组第一个时段重新起算。 */
+      if (curPlanKey !== pk) { curPlanKey = pk; resetDay(it.planIds, cur); }
+
+      // 失败时回滚游标，保证 no-plan / far 之后的下游任务仍从原位置起算
+      var snap = { cur: cur, caps: caps, slotIdx: slotIdx, slotLeft: slotLeft, pk: curPlanKey };
+      daysScanned = 0;
+      var need = it.remaining, canSplit = null, segs = [], guard = 0;
+      var startKey = null, finishKey = null, ok = true;
+
+      while (need > 0) {
+        if (++guard > 20000) { ok = false; break; }          // 死循环兜底
+        if (slotLeft <= 0 && !openNextSlot(it.planIds)) { ok = false; break; }
+        var slot = caps[slotIdx];
+        var fresh = (slotLeft === slot.cap);                  // 尚未被任何任务占用
+        if (need <= slotLeft) {
+          // 整个任务（或拆分后的最后一段）可完整放入当前时段
+          segs.push({ date: cur, planId: slot.planId, startTime: slot.startTime, endTime: slot.endTime, cap: slot.cap, min: need });
+          slotLeft -= need;
+          if (!startKey) startKey = cur;
+          finishKey = cur; need = 0;
+          break;
+        }
+        if (!fresh) {
+          // 剩余空白不承接任务开头：丢弃这段零头，任务移到后续计划
+          slotLeft = 0;
+          if (!openNextSlot(it.planIds)) { ok = false; break; }
+          continue;
+        }
+        // 全新时段也装不下整个任务 → 判定是否允许拆分（只对整项任务判一次）
+        if (canSplit === null) canSplit = (it.remaining > slot.cap / 2);
+        if (canSplit) {
+          var take = Math.min(need, slotLeft);
+          segs.push({ date: cur, planId: slot.planId, startTime: slot.startTime, endTime: slot.endTime, cap: slot.cap, min: take });
+          slotLeft -= take; need -= take;
+          if (!startKey) startKey = cur;
+          finishKey = cur;
+          // 仍有剩余 → 下一轮 openNextSlot 从再下一个全新时段开头继续
+        } else {
+          // 不许拆分 → 整个任务挪到后续能完整容纳的时段
+          slotLeft = 0;
+          if (!openNextSlot(it.planIds)) { ok = false; break; }
+        }
       }
-      if (need <= 0) {
-        return { startDate: start, etaDate: cur, status: 'on-track', dailyAvgMin: avg, estDays: daysBetweenKeys(start, cur) };
+      if (!ok || need > 0) {
+        cur = snap.cur; caps = snap.caps; slotIdx = snap.slotIdx; slotLeft = snap.slotLeft; curPlanKey = snap.pk;
+        return { startDate: snap.cur, etaDate: null, status: 'far', dailyAvgMin: avg, estDays: null, segments: [] };
       }
-      return { startDate: start, etaDate: null, status: 'far', dailyAvgMin: avg, estDays: null };
+      return {
+        startDate: startKey, etaDate: finishKey, status: 'on-track',
+        dailyAvgMin: avg, estDays: daysBetweenKeys(startKey, finishKey), segments: segs
+      };
     });
   }
   /** 逐节点推算预计完成日期（学科 / 大章 / 小节 三层）。
@@ -2984,7 +3132,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           boundPlans: asArray(s.planIds).length,
           startDate: r.startDate, startDateISO: fmtDateISO(r.startDate),
           etaDate: r.etaDate, etaDateISO: r.etaDate ? fmtDateISO(r.etaDate) : '',
-          dailyAvgMin: r.dailyAvgMin, estDays: r.estDays, status: r.status
+          dailyAvgMin: r.dailyAvgMin, estDays: r.estDays, status: r.status,
+          segments: r.segments || []
         };
         secById[s.id] = eta; bySection[s.id] = eta;
       });
@@ -3026,6 +3175,45 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   /** 兼容旧名：返回学科级 ETA 数组（与旧 subjectETAs 形状一致，便于看板与既有测试复用） */
   function subjectETAs() {
     return nodeETAs().subjects;
+  }
+
+  /* ---------------------------------------------------- 明日规划：预计完成时间自动预填
+     复用导入计划页同一套 nodeETAs() 排期结果（scheduleChain / planScheduleMin / 5 分钟空白），
+     把「已导入的章节与时长」+「已关联或已选择的计划」映射到单个计划的预计完成时间。
+     返回对象与视图层 etaBadgeHTML 完全兼容；任何空值都有默认，调用方无需判空。
+     ne 可传入已算好的 nodeETAs() 结果，避免逐卡片重复推算。 */
+  function planEtaFor(planId, ne) {
+    var plan = planById(planId);
+    var t = today();
+    var fallback = {
+      kind: 'subject', ref: plan ? plan.subject : '', title: plan ? plan.task : '',
+      subject: plan ? plan.subject : '',
+      remainingMin: 0, boundPlans: 0, dailyAvgMin: 0, estDays: null,
+      startDate: t, startDateISO: fmtDateISO(t),
+      etaDate: null, etaDateISO: '', segments: [], status: 'no-plan'
+    };
+    if (!plan) return fallback;
+    ne = ne || nodeETAs();
+    /* ① 导入计划页「关联计划」里显式勾选了该计划的节点（subj:/ch:/sec:）：
+       取这些节点中最晚的完成日期，代表该计划所绑定内容的整体完成时间。 */
+    var hits = [];
+    var np = asObject(store.nodePlans);
+    Object.keys(np).forEach(function (k) {
+      var ids = asArray(asObject(np[k]).planIds);
+      if (ids.indexOf(planId) < 0) return;
+      var eta = k.indexOf('subj:') === 0 ? ne.bySubject[k.slice(5)]
+        : k.indexOf('ch:') === 0 ? ne.byChapter[k.slice(3)]
+        : k.indexOf('sec:') === 0 ? ne.bySection[k.slice(4)] : null;
+      if (eta && eta.etaDate) hits.push(eta);
+    });
+    if (hits.length) {
+      hits.sort(function (a, b) { return a.etaDate < b.etaDate ? 1 : (a.etaDate > b.etaDate ? -1 : 0); });
+      return hits[0];
+    }
+    /* ② 未显式关联（或关联节点尚不可估算）：按科目取学科级 ETA，
+       与导入计划页学科头徽标完全一致 —— effectiveNodePlanIds 内部已有
+       「按 plan.subject 自动匹配」的回退，因此无需手动关联也能给出预填值。 */
+    return ne.bySubject[plan.subject] || fallback;
   }
 
   /** 记录删除墓碑：同步时据此在云端传播删除，避免被旧数据复活 */
@@ -3114,18 +3302,19 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     return '2' + (r.date || '');
   }
+  function planTimeCompare(a, b) {
+    var d = timeToMin(a.startTime) - timeToMin(b.startTime);
+    if (d) return d;
+    d = timeToMin(a.endTime) - timeToMin(b.endTime);
+    if (d) return d;
+    var ka = planRepeatOrderKey(a), kb = planRepeatOrderKey(b);
+    if (ka !== kb) return ka < kb ? -1 : 1;
+    d = String(a.subject || '').localeCompare(String(b.subject || ''), 'zh-Hans-CN');
+    if (d) return d;
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  }
   function sortPlansByTime(list) {
-    return (list || []).slice().sort(function (a, b) {
-      var d = timeToMin(a.startTime) - timeToMin(b.startTime);
-      if (d) return d;
-      d = timeToMin(a.endTime) - timeToMin(b.endTime);
-      if (d) return d;
-      var ka = planRepeatOrderKey(a), kb = planRepeatOrderKey(b);
-      if (ka !== kb) return ka < kb ? -1 : 1;
-      d = String(a.subject || '').localeCompare(String(b.subject || ''), 'zh-Hans-CN');
-      if (d) return d;
-      return (b.createdAt || 0) - (a.createdAt || 0);
-    });
+    return (list || []).slice().sort(planTimeCompare);
   }
   function streakDays() {
     var set = {};
@@ -3615,6 +3804,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     isTimeStr: isTimeStr, timeToMin: timeToMin, masteryInfo: masteryInfo, colorFor: colorFor,
     // 完成度（时间占比）
     DEFAULT_PLAN_MINUTES: DEFAULT_PLAN_MINUTES, planRequiredMin: planRequiredMin, completionPct: completionPct,
+    // 排期时段（预留空白 / 可安排容量）
+    PLAN_BUFFER_MIN: PLAN_BUFFER_MIN, planScheduleMin: planScheduleMin,
+    planSlotCapsOnForIds: planSlotCapsOnForIds, planTimeCompare: planTimeCompare,
     // 数据
     store: store, save: saveStore, loadStoreObject: loadStoreObject, storageOK: storageOK,
     buildDemoStore: buildDemoStore, maybeLoadDemo: maybeLoadDemo,
@@ -3639,12 +3831,14 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     invalidatePlanMemo: invalidatePlanMemo, invalidateDailyAvgMemo: invalidateDailyAvgMemo,
     invalidatePlanMemo: invalidatePlanMemo, invalidateDailyAvgMemo: invalidateDailyAvgMemo,
     subjectPlanMinOn: subjectPlanMinOn, subjectDailyAvgMin: subjectDailyAvgMin,
-    subjectETAs: subjectETAs, nodeETAs: nodeETAs,
+    subjectETAs: subjectETAs, nodeETAs: nodeETAs, planEtaFor: planEtaFor,
     daySel: daySel, dayManuals: dayManuals, dayDoneMap: dayDoneMap,
     estMinutesOf: estMinutesOf, itemTotalCount: itemTotalCount, itemDoneCount: itemDoneCount,
     setDayItems: setDayItems, toggleItemDone: toggleItemDone,
     // 明日规划（提前安排次日，独立于当天打卡数据）
     aheadOf: aheadOf, setAhead: setAhead,
+    // 首页目标倒计时
+    goalOf: goalOf, setGoal: setGoal, clearGoal: clearGoal, sanitizeCountdown: sanitizeCountdown,
     // 计时
     timerElapsed: timerElapsed, startTimer: startTimer, pauseTimer: pauseTimer, clearTimer: clearTimer,
     // 主题
@@ -3861,6 +4055,38 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       '</div></div>';
   }
 
+  /* 首页目标倒计时：可选功能，数据存 store.meta.countdown = {title, date}。
+     按「今天 → 目标日期」的自然日差计算：
+       diff > 0 →「标题剩余N天」；diff = 0 →「标题剩余0天」+「就是今天」；
+       diff < 0 →「标题已过去N天」+「已到期」，不出现负数剩余天数。 */
+  function homeGoalHTML() {
+    var g = A.goalOf();
+    var head = '<div class="card-head"><div class="card-title"><span class="dot sec"></span>目标倒计时</div>' +
+      '<button type="button" class="btn btn-sm' + (g ? '' : ' btn-primary') + '" data-act="goal-edit">' +
+      ic('ic-calendar', 14) + (g ? '修改目标' : '设置目标') + '</button></div>';
+    if (!g) {
+      return '<div class="card rise home-goal is-empty" style="--d:.04s">' + head +
+        '<div class="home-goal-body"><div class="home-goal-empty">' +
+        '还没有设置目标日期，点右上角「设置目标」，例如：<b>高考剩余 100 天</b>' +
+        '</div></div></div>';
+    }
+    var diff = Math.round((A.parseKey(g.date).getTime() - A.parseKey(A.today()).getTime()) / 86400000);
+    var expired = diff < 0;
+    var days = Math.abs(diff);
+    var line = expired
+      ? esc(g.title) + '已过去<b class="home-goal-num">' + days + '</b>天'
+      : esc(g.title) + '剩余<b class="home-goal-num">' + days + '</b>天';
+    var tag = expired ? '<span class="tag tag-pending">已到期</span>'
+      : diff === 0 ? '<span class="tag tag-running">就是今天</span>'
+        : '<span class="tag tag-running">进行中</span>';
+    return '<div class="card rise home-goal' + (expired ? ' is-expired' : '') + '" style="--d:.04s">' + head +
+      '<div class="home-goal-body">' +
+      '<div class="home-goal-line">' + line + '</div>' +
+      '<div class="home-goal-meta">' + tag +
+      '<span class="tag">目标日期 ' + esc(A.fmtDateFull(g.date)) + '</span></div>' +
+      '</div></div>';
+  }
+
   /* ================================================================
      首页
      ================================================================ */
@@ -3985,8 +4211,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }).join('');
 
     root.innerHTML =
-      /* 计时中的任务置顶：不需要跳到打卡页就能暂停 / 结束 */
+      /* 计时中的任务置顶：不需要跳到打卡页就能暂停 / 结束；
+         紧随其后是预留的目标倒计时行，再往下才是原有首页主要内容 */
       homeRunningHTML() +
+      homeGoalHTML() +
       '<div class="grid grid-2 home-top-grid mb-16" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">' +
       '<div class="card rise home-hero" style="--d:0s">' +
       '<div class="ring-wrap">' + ringHTML(pct, '今日完成') +
@@ -4270,10 +4498,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     aheadSaveTimer = setTimeout(flushAheadSave, 400);
   }
 
-  function aheadPlanCardHTML(plan, key, idx) {
+  function aheadPlanCardHTML(plan, key, idx, ne) {
     var text = A.aheadOf(key, plan.id);
     var nItems = A.itemTotalCount(key, plan.id);
     var rel = A.relDayLabel(key) || A.fmtDateCN(key);
+    /* 预计完成时间：直接复用导入计划页的 nodeETAs() + etaBadgeHTML()，
+       计算方式、字段格式（YYYY-MM-DD 周X）、展示规则三处完全一致。
+       只读预填、实时同源，不写入存储 —— 保证永远与导入计划页显示的值一致。 */
+    var eta = A.planEtaFor(plan.id, ne);
+    var etaValue = eta.etaDateISO || '';
     /* 未来日期的具体项目用只读形态展示（withCheck=false）：
        勾选完成是全局按 secId 判定的，未来日期一旦能勾选会提前把章节标成已完成，
        污染进度与可选列表，故规划阶段只选不选勾。 */
@@ -4285,6 +4518,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       '<span class="tag tag-repeat">' + esc(A.repeatLabel(plan)) + '</span>' +
       (nItems ? '<span class="tag">已选 ' + nItems + ' 项</span>' : '') + '</div>' +
       (plan.note ? '<div class="plan-note">备注：' + esc(plan.note) + '</div>' : '') +
+      '<div class="ahead-eta">' +
+      '<label class="lbl" for="ahead-eta-' + idx + '">预计完成时间（自动预填）</label>' +
+      '<input class="input" id="ahead-eta-' + idx + '" readonly' +
+      ' data-ahead-eta-plan="' + esc(plan.id) + '" data-ahead-eta-date="' + esc(key) + '"' +
+      ' value="' + esc(etaValue) + '" placeholder="暂无预计完成时间">' +
+      etaBadgeHTML(eta) +
+      '<div class="hint">按「导入计划」页同一套排期口径（计划时段预留 ' + A.PLAN_BUFFER_MIN +
+      ' 分钟空白）自动推算；未导入章节、未关联计划或暂不可估算时留空。</div>' +
+      '</div>' +
       itemsHTML +
       (!nItems ? '<div class="plan-note" style="margin-top:10px">还没选' + esc(rel) +
         '的具体项目，点下面的按钮从章节里挑，或手动补充。</div>' : '') +
@@ -4307,6 +4549,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var today = A.today();
     var key = aheadKeyOf();
     ui.aheadDate = key;
+    // 与导入计划页共用一次排期结果，逐卡片复用，避免 N 次重复推算
+    var ne = A.nodeETAs();
     var plans = A.sortPlansByTime(A.plansOfDay(key));
     // 「已安排」= 写了规划文本 或 选了具体项目，二者任一即算这一项已规划
     var filled = plans.filter(function (p) {
@@ -4334,12 +4578,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       '</div></div>' +
       '<div class="bar-track" style="height:10px"><div class="bar-fill" id="ahead-bar-fill" style="width:' + Math.max(2, pct).toFixed(1) +
       '%;background:linear-gradient(90deg,var(--primary),var(--secondary))"></div></div>' +
-      '<div class="card-desc" style="margin-top:8px">点每张卡片的「选择具体项目」按钮，可像今天打卡一样从章节里挑小节或手动补充；' +
+      '<div class="card-desc" style="margin-top:8px">每张卡片的「预计完成时间」按「导入计划」页同一套排期口径自动预填，' +
+      '未导入章节或未关联计划时留空。点「选择具体项目」可像今天打卡一样从章节里挑小节或手动补充；' +
       '按日期独立保存，到那天会自动出现在打卡页。这里只做规划，不会产生打卡记录，也不影响今天的打卡数据。</div>' +
       '</div>';
 
     var body = plans.length
-      ? plans.map(function (p, i) { return aheadPlanCardHTML(p, key, i); }).join('')
+      ? plans.map(function (p, i) { return aheadPlanCardHTML(p, key, i, ne); }).join('')
       : '<div class="card rise">' + emptyState({
         emoji: '🗓️', title: rel + '没有可规划的项目',
         desc: '这一天没有适用的学习计划。先去「每日计划」添加每天重复或指定星期的计划，再回来填写明日规划。',
@@ -5436,13 +5681,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       sub = '关联计划后可估算';
     } else if (eta.status === 'far') {
       lbl = '速率过低·暂不可估'; cls = 'warn';
-      sub = '日均仅 ' + eta.dailyAvgMin + ' 分，关联计划且日均有投入后可估算';
+      sub = '日均可用仅 ' + eta.dailyAvgMin + ' 分，关联计划且日均有投入后可估算';
     } else {
       lbl = '预计 ' + A.fmtDateCN(eta.etaDate, true); cls = 'ok';
       var extra = '';
-      // 逐节/逐章：额外显示链式起点（上一节完成日期），体现连续无重叠的排期
+      // 逐节/逐章：额外显示链式起点（本任务首个时段所在日期）
       if ((eta.kind === 'section' || eta.kind === 'chapter') && eta.startDateISO) extra = ' · 起于 ' + A.fmtDateCN(eta.startDate, false);
-      sub = '剩 ' + eta.remainingMin + ' 分 · 日均 ' + eta.dailyAvgMin + ' 分 · 约 ' + eta.estDays + ' 天' + extra;
+      sub = '剩 ' + eta.remainingMin + ' 分 · 日均可用 ' + eta.dailyAvgMin + ' 分 · 约 ' + eta.estDays + ' 天' + extra;
     }
     return '<div class="eta-badge eta-' + cls + '">' +
       '<span class="eta-date">' + lbl + '</span>' +
@@ -5564,10 +5809,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }).join('');
     return '<div class="card rise mb-16" style="--d:.05s">' +
       '<div class="card-head"><div class="card-title"><span class="dot i-violet"></span>预计完成时间</div>' +
-      '<span class="card-desc">按各节点绑定计划的每日学习时长逐节点推算</span></div>' +
+      '<span class="card-desc">按绑定计划的时段逐节点推算 · 每段预留 5 分钟空白</span></div>' +
       '<div class="chip-row" style="margin:0 0 12px"><button class="btn btn-sm" data-act="eta-toggle-all"><span class="tgl-label">一键展开</span></button></div>' +
       '<div class="eta-list" id="eta-list">' + groups + '</div>' +
-      '<div class="hint" style="padding:8px 4px 0">未关联时按「计划科目」自动匹配（学科 → 大章 → 小节 逐层继承）；点「关联」可手动指定某节点对应的计划，覆盖上级继承。默认仅显示到大章，点「一键展开」查看各小节。</div>' +
+      '<div class="hint" style="padding:8px 4px 0">未关联时按「计划科目」自动匹配（学科 → 大章 → 小节 逐层继承）；点「关联」可手动指定某节点对应的计划，覆盖上级继承。默认仅显示到大章，点「一键展开」查看各小节。排期以时段为最小单位：每个计划时段固定预留 5 分钟空白（45 分钟计划最多排 40 分钟），任务不占用上一段的剩余空白，超过时段一半可用时长的任务才跨时段拆分。</div>' +
     '</div>';
   }
 
@@ -5864,16 +6109,17 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         '<button class="pick-x" data-act="items-remove-manual" data-v="' + esc(m.id) + '" aria-label="移除">✕</button></div>';
     }).join('');
 
-    // 预估时间提示
+    // 预估时间提示：口径与 ETA 排期一致 —— 计划时段固定预留 5 分钟空白，不参与任务安排
     var estMin = st.sel.reduce(function (sum, sid) { var f = A.findSection(sid); return sum + (f ? f.section.estMin : 0); }, 0);
-    var spanMin = plan ? (A.timeToMin(plan.endTime) - A.timeToMin(plan.startTime)) : 0;
+    var spanMin = plan ? A.planScheduleMin(plan) : 0;
     var estHTML = '';
     if (estMin > 0 && plan) {
       var over = estMin > spanMin;
       estHTML = '<div class="est-box ' + (over ? 'over' : 'ok') + '">' +
-        '<div><b>预估总时长 ' + estMin + ' 分钟</b> · 计划时段 ' + esc(plan.startTime) + '–' + esc(plan.endTime) + '（' + spanMin + ' 分钟）</div>' +
-        (over ? '<div class="est-warn">⚠ 预估超出计划时段，请确保在计划时间内能完成</div>'
-              : '<div class="est-ok">✓ 可在计划时间内完成</div>') + '</div>';
+        '<div><b>预估总时长 ' + estMin + ' 分钟</b> · 计划时段 ' + esc(plan.startTime) + '–' + esc(plan.endTime) +
+        '（可安排 ' + spanMin + ' 分钟，已预留 ' + A.PLAN_BUFFER_MIN + ' 分钟空白）</div>' +
+        (over ? '<div class="est-warn">⚠ 预估超出可安排时长，请减少项目或调整计划时段</div>'
+              : '<div class="est-ok">✓ 可在计划时段内完成</div>') + '</div>';
     }
 
     var noCh = allChapters.length ? '' : '<div class="hint" style="margin-bottom:10px">还没有导入章节计划，去「导入计划」页上传 Excel。也可先用下方手动补充添加项目。</div>';
@@ -5973,6 +6219,23 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         '<input class="input" type="time" name="endTime" value="' + e + '"></div></div></div>' +
         '<div class="modal-foot"><button type="button" class="btn" data-act="modal-close">取消</button>' +
         '<button type="submit" class="btn btn-primary">添加并开始</button></div></form>'
+    });
+  }
+
+  function openGoalModal() {
+    var g = A.goalOf();
+    A.openModal({
+      title: g ? '修改目标倒计时' : '设置目标倒计时',
+      sub: '填写目标标题与目标日期，首页会自动计算剩余天数',
+      body: '<form data-submit="goal-submit">' +
+        '<div class="form-row"><label class="lbl">目标标题<span class="req">*</span></label>' +
+        '<input class="input" name="title" data-autofocus maxlength="24" placeholder="如：高考、考研、英语四级" value="' + esc(g ? g.title : '') + '"></div>' +
+        '<div class="form-row"><label class="lbl">目标日期<span class="req">*</span></label>' +
+        '<input class="input" type="date" name="date" value="' + esc(g ? g.date : '') + '"></div>' +
+        '<div class="modal-foot">' +
+        (g ? '<button type="button" class="btn btn-danger" data-act="goal-clear" style="margin-right:auto">清除目标</button>' : '') +
+        '<button type="button" class="btn" data-act="modal-close">取消</button>' +
+        '<button type="submit" class="btn btn-primary">保存</button></div></form>'
     });
   }
 
@@ -6240,7 +6503,6 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     ui.aheadDate = next;
     rerenderCurrent();
   };
-
   ACT['focus-edit'] = function (n) {
     // 先落盘文本框里还没到防抖时间的规划内容，否则弹窗保存后重渲染会把它冲掉
     flushAheadSave();
@@ -6457,6 +6719,26 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     A.closeModal();
     A.toast('打卡完成，记录已保存 🎉', 'ok');
     A.renderNav();
+    rerenderCurrent();
+  };
+
+  ACT['goal-edit'] = function () { openGoalModal(); };
+  ACT['goal-submit'] = function (form) {
+    var titleEl = form.querySelector('[name="title"]');
+    var dateEl = form.querySelector('[name="date"]');
+    var title = titleEl ? String(titleEl.value || '').trim() : '';
+    var date = dateEl ? String(dateEl.value || '').trim() : '';
+    if (!title) { A.toast('请填写目标标题', 'warn'); if (titleEl) titleEl.focus(); return; }
+    if (!A.isDateKey(date)) { A.toast('请选择有效的目标日期', 'warn'); if (dateEl) dateEl.focus(); return; }
+    if (!A.setGoal(title, date)) { A.toast('保存目标失败，请检查标题和日期', 'warn'); return; }
+    A.closeModal();
+    A.toast('目标倒计时已更新', 'ok');
+    rerenderCurrent();
+  };
+  ACT['goal-clear'] = function () {
+    A.clearGoal();
+    A.closeModal();
+    A.toast('已清除目标倒计时', 'ok');
     rerenderCurrent();
   };
 
@@ -7396,7 +7678,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       meta: {
         lastOpen: (d.meta && d.meta.lastOpen) || A.today(),
         notice: (d.meta ? (d.meta.notice || '') : ''),
-        sync: (d.meta && d.meta.sync) || { rev: 0, lastSyncAt: 0, lastPullAt: 0 }
+        sync: (d.meta && d.meta.sync) || { rev: 0, lastSyncAt: 0, lastPullAt: 0 },
+        // 可选字段：仅当远端有合法目标时带上，否则留 undefined（JSON 序列化会丢弃，不覆盖本地目标）
+        countdown: (d.meta && d.meta.countdown && A.sanitizeCountdown) ? (A.sanitizeCountdown(d.meta.countdown) || undefined) : undefined
       }
     };
   }
@@ -7431,7 +7715,11 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
             plans: acc.plans, chapters: acc.chapters, days: acc.days, records: acc.records, timer: acc.timer,
             nodePlans: acc.nodePlans || {},
             tombstones: acc.tombstones || { plans: {}, records: {}, chapters: {} },
-            meta: { lastOpen: acc.meta.lastOpen, notice: acc.meta.notice, sync: { rev: canonical.rev + 1, lastSyncAt: Date.now(), lastPullAt: 0 } }
+            meta: {
+              lastOpen: acc.meta.lastOpen, notice: acc.meta.notice,
+              sync: { rev: canonical.rev + 1, lastSyncAt: Date.now(), lastPullAt: 0 },
+              countdown: acc.meta.countdown || undefined
+            }
           }
         };
         return ghFetch('/gists/' + canonical.id, {
@@ -7513,7 +7801,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           meta: {
             lastOpen: (base.meta && base.meta.lastOpen) || A.today(),
             notice: (base.meta && base.meta.notice) || '',
-            sync: syncMeta
+            sync: syncMeta,
+            countdown: (A.goalOf && A.goalOf()) || undefined
           }
         }
       };
