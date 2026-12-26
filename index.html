@@ -2567,8 +2567,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     res.total = Object.keys(next).length;
     return res;
   }
-  /** 清空闹钟（清空全部数据时调用） */
+  /** 清空闹钟（清空全部数据时调用），同时撤销未到期的延迟弹窗任务 */
   function clearAlarms() {
+    clearAllAlarmSnoozes();
     if (!store.meta || !store.meta.alarms) return;
     store.meta.alarms = {};
     saveStore();
@@ -2741,7 +2742,41 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       message: msg, sound: sound, notification: !!notice,
       notificationChannel: alarmNotifyChannel
     };
+    // 到点弹出提醒弹窗（沿用现有 modal 样式，提供「开始计时」与「延迟十分钟」）
+    try {
+      if (typeof App.openAlarmReminderModal === 'function') App.openAlarmReminderModal(a);
+    } catch (e) { }
     return lastAlarmFire;
+  }
+
+  /* ---------- 延迟十分钟重弹：同一闹钟只保留一个延迟任务，避免重复点击叠加 ---------- */
+  var ALARM_SNOOZE_MIN = 10;
+  var alarmSnoozeTimers = {};
+
+  function clearAlarmSnooze(id) {
+    var t = alarmSnoozeTimers[id];
+    if (t) { clearTimeout(t); delete alarmSnoozeTimers[id]; }
+  }
+  function clearAllAlarmSnoozes() {
+    Object.keys(alarmSnoozeTimers).forEach(clearAlarmSnooze);
+  }
+  function pendingAlarmSnoozes() { return Object.keys(alarmSnoozeTimers); }
+  /** 延迟 delayMin 分钟后重弹提醒弹窗；重复调用会先撤销旧任务 */
+  function snoozeAlarm(a, delayMin) {
+    if (!a || !a.id) return false;
+    var mins = (typeof delayMin === 'number' && delayMin > 0) ? delayMin : ALARM_SNOOZE_MIN;
+    clearAlarmSnooze(a.id);
+    alarmSnoozeTimers[a.id] = setTimeout(function () {
+      delete alarmSnoozeTimers[a.id];
+      if (!planById(a.planId)) return; // 计划已删除则不再弹旧提醒
+      try {
+        if (typeof App.openAlarmReminderModal === 'function') App.openAlarmReminderModal(a);
+        playAlarmSound();
+        fireAlarmNotification(a,
+          '⏰ 延迟提醒：' + (a.kind === 'start' ? '开始' : '结束') + '提醒：' + a.task + '（' + a.time + '）');
+      } catch (e) { }
+    }, mins * 60000);
+    return true;
   }
   /** 到点检查：每秒由 boot 的计时循环调用；同一天同一闹钟只响一次，
       后台节流漏掉整分钟时在 ALARM_GRACE_MIN 窗口内补响。 */
@@ -3697,6 +3732,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       return false;
     }
     if (!planId) return false;
+    // 已开始计时则撤销该计划尚未到期的延迟提醒，避免稍后又弹旧提醒
+    clearAlarmSnooze(planId + '|start');
+    clearAlarmSnooze(planId + '|end');
     if (!store.timer) {
       store.timer = { planId: planId, date: key, startedAt: Date.now(), firstStartedAt: Date.now(), accSec: 0, running: true };
     } else if (store.timer.running) {
@@ -4193,6 +4231,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     alarmNotifyChannelOf: function () { return alarmNotifyChannel; },
     lastAlarmFireOf: function () { return lastAlarmFire; },
     ALARM_GRACE_MIN: ALARM_GRACE_MIN,
+    ALARM_SNOOZE_MIN: ALARM_SNOOZE_MIN,
+    snoozeAlarm: snoozeAlarm, clearAlarmSnooze: clearAlarmSnooze,
+    clearAllAlarmSnoozes: clearAllAlarmSnoozes, pendingAlarmSnoozes: pendingAlarmSnoozes,
     // 计时
     timerElapsed: timerElapsed, startTimer: startTimer, pauseTimer: pauseTimer, clearTimer: clearTimer,
     // 主题
@@ -5359,6 +5400,39 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         ok ? 'ok' : 'warn');
     });
   };
+
+  /** 闹钟到点提醒弹窗：沿用现有 modal 样式，提供「开始计时」与「延迟十分钟」 */
+  function openAlarmReminderModal(a) {
+    if (!a) return;
+    A.openModal({
+      title: (a.kind === 'start' ? '开始' : '结束') + '提醒',
+      sub: a.task + ' · ' + a.time,
+      body: '<div class="hint">' + esc(a.subject || '未分类') + ' · ' + esc(a.date) + ' ' + esc(a.time) +
+        ' · 计划' + (a.kind === 'start' ? '开始' : '结束') + '时间已到</div>',
+      foot: '<button type="button" class="btn" data-act="alarm-snooze">延迟十分钟</button>' +
+        '<button type="button" class="btn" data-act="modal-close">知道了</button>' +
+        '<button type="button" class="btn btn-primary" data-act="alarm-start-timer">开始计时</button>',
+      onMount: function (mask) {
+        var startBtn = mask.querySelector('[data-act="alarm-start-timer"]');
+        var snoozeBtn = mask.querySelector('[data-act="alarm-snooze"]');
+        if (startBtn) startBtn.addEventListener('click', function () {
+          A.clearAlarmSnooze(a.id);
+          A.closeModal();
+          if (!A.planById(a.planId)) { A.toast('对应计划已不存在，无法开始计时', 'warn'); return; }
+          if (A.startTimer(a.planId, A.today())) {
+            A.toast('开始计时，专注起来 ⏱️', 'ok');
+            rerenderCurrent();
+          }
+        });
+        if (snoozeBtn) snoozeBtn.addEventListener('click', function () {
+          A.clearAlarmSnooze(a.id);
+          A.closeModal();
+          A.snoozeAlarm(a);
+        });
+      }
+    });
+  }
+  A.openAlarmReminderModal = openAlarmReminderModal;
 
   ACT['plan-tpl-download'] = function () {
     if (typeof window.XLSX === 'undefined') { A.toast('Excel 库未加载，请刷新重试', 'warn'); return; }
