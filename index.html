@@ -2667,9 +2667,20 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       });
     }).catch(function () { return 'denied'; });
   }
-  /** 通知参数：icon 让 Win10 通知栏以「晨露学习打卡」应用图标展示 */
-  function alarmNotificationOptions(a, msg) {
+  /** 通知交互按钮：按闹钟类型区分「开始计时 / 结束计时」，与当前计时状态一致 */
+  function alarmActionOf(a) {
+    var isEnd = !!(a && a.kind === 'end');
     return {
+      action: isEnd ? 'alarm-end-timer' : 'alarm-start-timer',
+      title: isEnd ? '结束计时' : '开始计时'
+    };
+  }
+  /** 通知参数：icon 让 Win10 通知栏以「晨露学习打卡」应用图标展示，
+      actions 提供原生按钮（开始/结束计时、延迟10分钟），data 携带闹钟用于点击回传 */
+  function alarmNotificationOptions(a, msg) {
+    var isAlarm = !!(a && (a.kind === 'start' || a.kind === 'end'));
+    var primary = alarmActionOf(a);
+    var opt = {
       body: msg,
       icon: './icon-192.png',
       badge: './icon-192.png',
@@ -2678,8 +2689,22 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       renotify: true,
       silent: false,
       vibrate: [200, 100, 200],
-      data: { url: './index.html#/checkin' }
+      data: {
+        url: './index.html#/checkin',
+        alarm: isAlarm ? {
+          id: a.id, planId: a.planId, kind: a.kind,
+          task: a.task, subject: a.subject, title: a.title,
+          date: a.date, time: a.time
+        } : null
+      }
     };
+    if (isAlarm) {
+      opt.actions = [
+        { action: primary.action, title: primary.title },
+        { action: 'alarm-snooze', title: '延迟10分钟' }
+      ];
+    }
+    return opt;
   }
   /** 发出系统通知：优先 registration.showNotification()，失败时降级 new Notification() */
   function fireAlarmNotification(a, msg) {
@@ -2742,10 +2767,6 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       message: msg, sound: sound, notification: !!notice,
       notificationChannel: alarmNotifyChannel
     };
-    // 到点弹出提醒弹窗（沿用现有 modal 样式，提供「开始计时」与「延迟十分钟」）
-    try {
-      if (typeof App.openAlarmReminderModal === 'function') App.openAlarmReminderModal(a);
-    } catch (e) { }
     return lastAlarmFire;
   }
 
@@ -2761,7 +2782,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     Object.keys(alarmSnoozeTimers).forEach(clearAlarmSnooze);
   }
   function pendingAlarmSnoozes() { return Object.keys(alarmSnoozeTimers); }
-  /** 延迟 delayMin 分钟后重弹提醒弹窗；重复调用会先撤销旧任务 */
+  /** 延迟 delayMin 分钟后重新发出原生系统通知；重复调用会先撤销旧任务 */
   function snoozeAlarm(a, delayMin) {
     if (!a || !a.id) return false;
     var mins = (typeof delayMin === 'number' && delayMin > 0) ? delayMin : ALARM_SNOOZE_MIN;
@@ -2770,13 +2791,41 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       delete alarmSnoozeTimers[a.id];
       if (!planById(a.planId)) return; // 计划已删除则不再弹旧提醒
       try {
-        if (typeof App.openAlarmReminderModal === 'function') App.openAlarmReminderModal(a);
         playAlarmSound();
         fireAlarmNotification(a,
           '⏰ 延迟提醒：' + (a.kind === 'start' ? '开始' : '结束') + '提醒：' + a.task + '（' + a.time + '）');
       } catch (e) { }
     }, mins * 60000);
     return true;
+  }
+  /** 执行原生通知按钮点击后的动作：开始计时 / 结束计时 / 延迟10分钟 */
+  function handleAlarmAction(action, a) {
+    if (!a || !a.id) return false;
+    var cur = alarmsOf()[a.id] || a;
+    if (action === 'alarm-snooze') return snoozeAlarm(cur);
+    if (action === 'alarm-start-timer' || action === 'alarm-end-timer') {
+      clearAlarmSnooze(cur.id);
+      if (!planById(cur.planId)) { toast('对应计划已不存在，无法操作计时', 'warn'); return false; }
+      if (action === 'alarm-start-timer') {
+        if (startTimer(cur.planId, today())) {
+          toast('开始计时，专注起来 ⏱️', 'ok');
+          if (App.rerenderCurrent) App.rerenderCurrent();
+          return true;
+        }
+        return false;
+      }
+      if (store.timer && store.timer.planId === cur.planId) {
+        // 走原有「结束打卡」流程：暂停计时并生成打卡记录
+        if (typeof App.ACTIONS['timer-stop'] === 'function') {
+          App.ACTIONS['timer-stop']();
+          return true;
+        }
+      } else {
+        toast('当前没有「' + cur.task + '」的计时，无法结束', 'warn');
+      }
+      return false;
+    }
+    return false;
   }
   /** 到点检查：每秒由 boot 的计时循环调用；同一天同一闹钟只响一次，
       后台节流漏掉整分钟时在 ALARM_GRACE_MIN 窗口内补响。 */
@@ -4229,6 +4278,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     alarmSecureContext: alarmSecureContext, alarmServiceWorkerSupported: alarmServiceWorkerSupported,
     registerAlarmServiceWorker: registerAlarmServiceWorker, alarmSWStatus: alarmSWStatus,
     alarmNotifyChannelOf: function () { return alarmNotifyChannel; },
+    alarmActionOf: alarmActionOf, handleAlarmAction: handleAlarmAction,
     lastAlarmFireOf: function () { return lastAlarmFire; },
     ALARM_GRACE_MIN: ALARM_GRACE_MIN,
     ALARM_SNOOZE_MIN: ALARM_SNOOZE_MIN,
@@ -4292,9 +4342,11 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       if (typeof navigator !== 'undefined' && navigator.serviceWorker &&
           navigator.serviceWorker.addEventListener) {
         navigator.serviceWorker.addEventListener('message', function (e) {
-          if (e.data && e.data.type === 'alarm-goto-checkin' && location.hash !== '#/checkin') {
+          var d = e.data || {};
+          if (d.type === 'alarm-goto-checkin' && location.hash !== '#/checkin') {
             location.hash = '#/checkin';
           }
+          if (d.type === 'alarm-action') handleAlarmAction(d.action, d.alarm);
         });
       }
 
@@ -5367,7 +5419,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           : '<div class="hint">全部计划均已成功设置，无跳过或冲突。</div>') + '</div>' +
         '<div class="form-row"><label class="lbl">当前闹钟（' + alarms.length + '）</label>' +
         '<div class="today-items-list">' + alarmRows + '</div></div>' +
-        '<div class="hint">到点会播放提示音、发出系统通知并弹出页面提醒（移动端可振动）；' +
+        '<div class="hint">到点会通过 Windows 系统通知栏直接提醒，通知内含「开始计时 / 结束计时」与「延迟10分钟」交互按钮，并伴以提示音（移动端可振动）；' +
         swHint + ' 建议点「测试系统通知」确认 Windows 通知栏已弹出。' +
         '页面完全关闭时无法提醒，请保持页面打开（哪怕在后台）；' +
         '同一时刻多个计划仅保留先排到的一个，避免重复提醒；' +
@@ -5400,39 +5452,6 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         ok ? 'ok' : 'warn');
     });
   };
-
-  /** 闹钟到点提醒弹窗：沿用现有 modal 样式，提供「开始计时」与「延迟十分钟」 */
-  function openAlarmReminderModal(a) {
-    if (!a) return;
-    A.openModal({
-      title: (a.kind === 'start' ? '开始' : '结束') + '提醒',
-      sub: a.task + ' · ' + a.time,
-      body: '<div class="hint">' + esc(a.subject || '未分类') + ' · ' + esc(a.date) + ' ' + esc(a.time) +
-        ' · 计划' + (a.kind === 'start' ? '开始' : '结束') + '时间已到</div>',
-      foot: '<button type="button" class="btn" data-act="alarm-snooze">延迟十分钟</button>' +
-        '<button type="button" class="btn" data-act="modal-close">知道了</button>' +
-        '<button type="button" class="btn btn-primary" data-act="alarm-start-timer">开始计时</button>',
-      onMount: function (mask) {
-        var startBtn = mask.querySelector('[data-act="alarm-start-timer"]');
-        var snoozeBtn = mask.querySelector('[data-act="alarm-snooze"]');
-        if (startBtn) startBtn.addEventListener('click', function () {
-          A.clearAlarmSnooze(a.id);
-          A.closeModal();
-          if (!A.planById(a.planId)) { A.toast('对应计划已不存在，无法开始计时', 'warn'); return; }
-          if (A.startTimer(a.planId, A.today())) {
-            A.toast('开始计时，专注起来 ⏱️', 'ok');
-            rerenderCurrent();
-          }
-        });
-        if (snoozeBtn) snoozeBtn.addEventListener('click', function () {
-          A.clearAlarmSnooze(a.id);
-          A.closeModal();
-          A.snoozeAlarm(a);
-        });
-      }
-    });
-  }
-  A.openAlarmReminderModal = openAlarmReminderModal;
 
   ACT['plan-tpl-download'] = function () {
     if (typeof window.XLSX === 'undefined') { A.toast('Excel 库未加载，请刷新重试', 'warn'); return; }
@@ -7720,6 +7739,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     A.syncTimerUI();
   }
 
+  A.rerenderCurrent = rerenderCurrent;
   A.renderView = function (route, root) {
     if (route !== 'dashboard') destroyCharts();
     if (route === 'home') renderHome(root);
