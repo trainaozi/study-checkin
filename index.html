@@ -926,6 +926,16 @@ label.lbl .req { color: var(--secondary-ink); margin-left: 2px; }
 .today-items-head .fl { font-weight: 700; color: var(--primary-dark); font-size: 12.5px; }
 .today-items-meta { font-size: 11.5px; color: var(--muted); }
 .today-items-list { display: flex; flex-direction: column; gap: 5px; }
+/* 结束打卡弹窗：未学完项目的独立进度选择框 */
+.finish-prog-list { display: flex; flex-direction: column; gap: 8px; }
+.finish-prog-item { border: 1px solid var(--line-accent); border-radius: var(--radius-sm); background: var(--grad-focus); padding: 8px 10px; }
+.finish-prog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.finish-prog-title { font-weight: 700; font-size: 12.5px; color: var(--ink); }
+.finish-prog-meta { font-size: 11.5px; color: var(--muted); }
+.finish-prog-ctrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.finish-prog-ctrl .finish-prog-pick { width: 106px; flex: 0 0 auto; }
+.finish-prog-ctrl .finish-prog-min { width: 88px; flex: 0 0 auto; }
+.finish-prog-unit { font-size: 11.5px; color: var(--muted); }
 .today-item { display: flex; align-items: flex-start; gap: 9px; padding: 6px 8px; background: var(--surface-item); border-radius: var(--radius-xs); transition: background .2s; }
 .today-item.done { background: var(--primary-soft); }
 .today-item.done .today-item-title { text-decoration: line-through; text-decoration-color: var(--strike); color: var(--ink-2); }
@@ -2444,6 +2454,95 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     saveStore();
   }
 
+  /* ------------------------------------------------ 未学完项目的累计学习进度
+     存 store.meta.sectionProgress（可选字段，不升版本；随云同步 meta 白名单同步）。
+     键为小节 id，值 {studiedMin, lastDate, updatedAt}：累计已学分钟 / 最近保存日期 / 时间戳。
+     每次结束打卡都以「最近一次保存的累计值」为起点单调累加本次新增，
+     因此同一项目当天第二次继续打卡、次日再次打卡都不会重置、回退或重复累计。 */
+  function sanitizeSectionProgress(raw) {
+    var src = asObject(raw), out = {};
+    Object.keys(src).forEach(function (sid) {
+      var p = asObject(src[sid]);
+      var min = Number(p.studiedMin);
+      if (!asText(sid, 120) || !isFinite(min) || min <= 0) return;
+      out[sid] = {
+        studiedMin: Math.min(min, 100000),
+        lastDate: isDateKey(p.lastDate) ? p.lastDate : '',
+        updatedAt: Number(p.updatedAt) || 0
+      };
+    });
+    return out;
+  }
+  function rawSectionProgressOf(secId) {
+    if (!secId) return { studiedMin: 0, lastDate: '', updatedAt: 0 };
+    var p = asObject(store.meta && store.meta.sectionProgress)[secId];
+    if (!p) return { studiedMin: 0, lastDate: '', updatedAt: 0 };
+    return {
+      studiedMin: Math.max(0, Number(p.studiedMin) || 0),
+      lastDate: isDateKey(p.lastDate) ? p.lastDate : '',
+      updatedAt: Number(p.updatedAt) || 0
+    };
+  }
+  /** 小节已学时长：已勾选完成视为全部学完；未完成取最近一次保存的累计值，封顶 estMin */
+  function sectionStudiedMin(secId) {
+    var f = findSection(secId);
+    var est = f ? Math.max(0, Number(f.section.estMin) || 0) : 0;
+    if (sectionDoneState(secId).done) return est;
+    return clamp(rawSectionProgressOf(secId).studiedMin, 0, est);
+  }
+  /** 结束打卡弹窗的「未学完项目」清单：每个项目独立携带最近一次保存的进度作为延续起点 */
+  function finishProgressItems(key, planId, totalMin) {
+    var sel = daySel(key, planId), items = [];
+    sel.forEach(function (sid) {
+      var f = findSection(sid);
+      if (!f || sectionDoneState(sid).done) return;
+      var est = Math.max(0, Number(f.section.estMin) || 0);
+      if (est <= 0) return;
+      var studied = clamp(rawSectionProgressOf(sid).studiedMin, 0, est);
+      items.push({
+        id: sid, title: f.section.title, chapterTitle: f.chapter.title,
+        estMin: est, studiedMin: studied, remainMin: est - studied
+      });
+    });
+    if (!items.length) return [];
+    /* 默认把本次打卡分钟均分给未学完项目（余数给前几个），单项不超过剩余未学时长 */
+    var mins = Math.max(0, Math.round(Number(totalMin) || 0));
+    var base = Math.floor(mins / items.length), rem = mins % items.length;
+    items.forEach(function (it, i) {
+      it.defaultAddMin = clamp(base + (i < rem ? 1 : 0), 0, it.remainMin);
+    });
+    return items;
+  }
+  /** 保存各项目本次新增时长：逐项以最近一次累计为起点单调累加，互不影响 */
+  function applyFinishProgress(addMap, dateKey) {
+    var map = asObject(addMap), key = isDateKey(dateKey) ? dateKey : today();
+    var saved = [], totalAdded = 0, touched = false;
+    Object.keys(map).forEach(function (sid) {
+      var f = findSection(sid);
+      if (!f || sectionDoneState(sid).done) return;
+      var est = Math.max(0, Number(f.section.estMin) || 0);
+      if (est <= 0) return;
+      var prev = rawSectionProgressOf(sid);
+      var add = Math.max(0, Number(map[sid]) || 0);
+      var next = clamp(prev.studiedMin + add, prev.studiedMin, est);
+      var delta = next - prev.studiedMin;
+      if (delta <= 0 && prev.studiedMin === 0 && !prev.lastDate) return;
+      store.meta = asObject(store.meta);
+      store.meta.sectionProgress = sanitizeSectionProgress(store.meta.sectionProgress);
+      store.meta.sectionProgress[sid] = {
+        studiedMin: next, lastDate: key, updatedAt: Date.now()
+      };
+      saved.push({ id: sid, from: prev.studiedMin, add: delta, to: next });
+      totalAdded += delta;
+      touched = true;
+    });
+    if (touched) {
+      invalidateDoneIndex();
+      saveStore();
+    }
+    return { saved: saved, totalAdded: totalAdded };
+  }
+
   /* ---------------------------------------------------- 自动闹钟（本机页面内提醒）
      存储于 store.meta.alarms（可选字段，不升版本，不进云同步白名单——
      闹钟是本机设备调度，跨设备同步无意义且会互相覆盖）。
@@ -3257,7 +3356,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var dates = sectionDoneIndex()[secId];
     return { done: !!(dates && dates.length), lastDate: (dates && dates.length) ? dates[dates.length - 1] : '' };
   }
-  /** 把一章的 sections 映射为带完成态的视图对象 */
+  /** 把一章的 sections 映射为带完成态与已学时长（studiedMin）的视图对象 */
   function chapterSectionsProgress(ch) {
     var idx = sectionDoneIndex();
     return ch.sections.map(function (s) {
@@ -3265,21 +3364,25 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       return {
         id: s.id, title: s.title, estMin: s.estMin,
         done: !!(dates && dates.length),
-        lastDate: (dates && dates.length) ? dates[dates.length - 1] : ''
+        lastDate: (dates && dates.length) ? dates[dates.length - 1] : '',
+        studiedMin: sectionStudiedMin(s.id)
       };
     });
   }
-  /** 由小节列表汇总出 total/done/totalMin/doneMin/pct（时间占比完成度） */
+  /** 由小节列表汇总出 total/done/totalMin/doneMin/studiedMin/pct（时间占比完成度）。
+      doneMin 仍为「已勾选完成小节的预计时长」（ETA 与既有口径不变）；
+      studiedMin 为「已完成小节预计时长 + 未完成小节累计已学时长」，供 import 页时长统计使用。 */
   function aggregateSections(secs) {
-    var done = 0, totalMin = 0, doneMin = 0;
+    var done = 0, totalMin = 0, doneMin = 0, studiedMin = 0;
     for (var i = 0; i < secs.length; i++) {
       var s = secs[i], m = s.estMin || 0;
       totalMin += m;
       if (s.done) { done++; doneMin += m; }
+      studiedMin += (typeof s.studiedMin === 'number') ? s.studiedMin : (s.done ? m : 0);
     }
     return {
       total: secs.length, done: done,
-      totalMin: totalMin, doneMin: doneMin,
+      totalMin: totalMin, doneMin: doneMin, studiedMin: studiedMin,
       pct: completionPct(doneMin, totalMin)
     };
   }
@@ -3290,7 +3393,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return {
       id: ch.id, title: ch.title, subject: ch.subject,
       total: agg.total, done: agg.done,
-      totalMin: agg.totalMin, doneMin: agg.doneMin, pct: agg.pct,
+      totalMin: agg.totalMin, doneMin: agg.doneMin, studiedMin: agg.studiedMin, pct: agg.pct,
       sections: secs
     };
   }
@@ -3319,7 +3422,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       return {
         subject: subj,
         total: agg.total, done: agg.done,
-        totalMin: agg.totalMin, doneMin: agg.doneMin, pct: agg.pct,
+        totalMin: agg.totalMin, doneMin: agg.doneMin, studiedMin: agg.studiedMin, pct: agg.pct,
         chapters: chaps
       };
     });
@@ -4308,6 +4411,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     aheadOf: aheadOf, setAhead: setAhead,
     // 首页目标倒计时
     goalOf: goalOf, setGoal: setGoal, clearGoal: clearGoal, sanitizeCountdown: sanitizeCountdown,
+    // 未学完项目的累计学习进度（按小节独立保存，供结束打卡与 import 时长统计）
+    sanitizeSectionProgress: sanitizeSectionProgress,
+    rawSectionProgressOf: rawSectionProgressOf, sectionStudiedMin: sectionStudiedMin,
+    finishProgressItems: finishProgressItems, applyFinishProgress: applyFinishProgress,
     // 自动闹钟（本机页面内提醒）
     syncAlarms: syncAlarms, clearAlarms: clearAlarms, alarmsOf: alarmsOf,
     tickAlarms: tickAlarms, planAlarmSkipReason: planAlarmSkipReason,
@@ -6292,7 +6399,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           html += '<div class="tree-leaf' + (s.done ? ' done' : '') + '">' +
             '<span class="leaf-check' + (s.done ? ' on' : '') + '">' + (s.done ? ic('ic-check', 12) : '') + '</span>' +
             '<span class="leaf-title">' + esc(s.title) + '</span>' +
-            '<span class="leaf-min">' + s.estMin + ' 分</span>' +
+            '<span class="leaf-min">' + (s.done ? (s.estMin + ' 分') : (s.studiedMin > 0 ? ('已学 ' + s.studiedMin + '/' + s.estMin + ' 分') : (s.estMin + ' 分'))) + '</span>' +
             '<span class="leaf-date">' + (s.done ? (s.lastDate ? '完成于 ' + esc(A.fmtDateCN(s.lastDate, false)) : '已完成') : '未完成') + '</span>' +
             (ne ? '<div class="eta-inline">' + etaBadgeHTML(ne.bySection[s.id]) +
               '<button class="btn btn-xs btn-ghost eta-assoc" data-act="eta-assoc" data-etakind="section" data-etaref="' + esc(s.id) + '" data-etatitle="' + esc(s.title) + '">关联</button></div>' : '') +
@@ -6460,10 +6567,19 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   function renderImport(root) {
     var chapters = A.chaptersAll();
     var subjProg = A.subjectsProgress();
+    var sumTotal = subjProg.reduce(function (a, s) { return a + s.totalMin; }, 0);
+    var sumStudied = subjProg.reduce(function (a, s) { return a + s.studiedMin; }, 0);
+    var studiedStat = chapters.length
+      ? '<div class="card-desc" id="import-studied-stat" style="margin-bottom:12px">已学时长统计：<strong>' +
+        Math.round(sumStudied) + ' 分</strong> / 预计 ' + sumTotal + ' 分（' +
+        (sumTotal > 0 ? (sumStudied / sumTotal * 100).toFixed(1) : '0.0') +
+        '%）· 含未学完项目的累计已学时长</div>'
+      : '';
     var head = '<div class="card rise mb-16" style="--d:0s">' +
       '<div class="card-head"><div class="card-title"><span class="dot"></span>导入 Excel 大纲</div>' +
       '<span class="card-desc">学科 → 大章 → 小节 → 预计时长</span></div>' +
       '<div class="card-desc" style="margin-bottom:12px">下载模板填写后上传，或直接上传符合格式的 .xlsx（首行表头：学科 / 大章 / 小节 / 时长；学科可选，留空则按文件名归类，时长为分钟整数）。同一大章名自动归为一章。</div>' +
+      studiedStat +
       '<div class="chip-row">' +
       '<button class="btn btn-sm btn-primary" data-act="tpl-download">' + ic('ic-download', 14) + '下载导入模板</button>' +
       '<button class="btn btn-sm" data-act="import-upload">' + ic('ic-plus', 14) + '上传 Excel 导入</button>' +
@@ -6615,6 +6731,65 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   /* ================================================================
      弹窗：结束打卡 / 今日项目 / 临时任务
      ================================================================ */
+  /* 结束打卡弹窗的「未学完项目 · 学习进度」：每个未完成小节独立一行，
+     独立进度档位选择 + 本次已学时长输入，各自读取最近一次累计进度作为延续起点。 */
+  function finishProgressBoxHTML(items) {
+    if (!items || !items.length) return '';
+    return '<div class="finish-prog-list">' + items.map(function (it) {
+      return '<div class="finish-prog-item" data-sec="' + esc(it.id) + '">' +
+        '<div class="finish-prog-head"><span class="finish-prog-title">' + esc(it.title) + '</span>' +
+        '<span class="finish-prog-meta"></span></div>' +
+        '<div class="finish-prog-ctrl">' +
+        '<select class="input select finish-prog-pick" data-sec="' + esc(it.id) + '" aria-label="选择学习进度">' +
+        '<option value="">进度档位…</option>' +
+        [0, 25, 50, 75, 100].map(function (v) { return '<option value="' + v + '">' + v + '%</option>'; }).join('') +
+        '</select>' +
+        '<input class="input finish-prog-min" type="number" min="0" max="' + it.remainMin +
+        '" step="1" name="prog-' + esc(it.id) + '" data-sec="' + esc(it.id) +
+        '" value="' + it.defaultAddMin + '" aria-label="本次已学时长（分钟）">' +
+        '<span class="finish-prog-unit">本次已学时长（分）</span></div></div>';
+    }).join('') + '</div>';
+  }
+  function bindFinishProgress(mask, items) {
+    var box = $('#finish-progress-box', mask);
+    if (!box) return;
+    var byId = {};
+    items.forEach(function (it) { byId[it.id] = it; });
+    function rowOf(sid) {
+      return $$('.finish-prog-item', box).filter(function (r) {
+        return r.getAttribute('data-sec') === sid;
+      })[0];
+    }
+    function updateMeta(sid, addVal) {
+      var it = byId[sid], row = rowOf(sid);
+      if (!it || !row) return;
+      var a = A.clamp(Math.round(Number(addVal) || 0), 0, it.remainMin);
+      var next = it.studiedMin + a;
+      var meta = row.querySelector('.finish-prog-meta');
+      if (meta) {
+        meta.textContent = '上次累计 ' + it.studiedMin + '/' + it.estMin + ' 分（' +
+          Math.round(it.studiedMin / it.estMin * 100) + '%）· 本次 +' + a + ' → ' + next + ' 分（' +
+          Math.round(next / it.estMin * 100) + '%）';
+      }
+      var inp = row.querySelector('.finish-prog-min');
+      if (inp && Number(inp.value) !== a) inp.value = String(a);
+    }
+    $$('.finish-prog-pick', box).forEach(function (sel) {
+      sel.addEventListener('change', function () {
+        var sid = sel.getAttribute('data-sec'), it = byId[sid];
+        if (!it || sel.value === '') return;
+        var target = Math.round(it.estMin * (Number(sel.value) || 0) / 100);
+        updateMeta(sid, A.clamp(target - it.studiedMin, 0, it.remainMin));
+      });
+    });
+    $$('.finish-prog-min', box).forEach(function (inp) {
+      inp.addEventListener('input', function () {
+        var sid = inp.getAttribute('data-sec');
+        updateMeta(sid, inp.value);
+      });
+    });
+    items.forEach(function (it) { updateMeta(it.id, it.defaultAddMin); });
+  }
   /* 结束打卡弹窗的「完成情况」清单：复用打卡页同款 .item-check。
      勾选状态与打卡页共用 days[key].done，两处始终一致。 */
   function finishItemsBoxHTML(key, planId) {
@@ -6634,6 +6809,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     if (!t) return;
     var key = t.date;
     var sec = A.timerElapsed();
+    var defMin = Math.max(0, Math.round(sec / 60));
+    var progItems = A.finishProgressItems(key, planId, defMin);
     var chosen = 4;
     var focusNow = A.focusOf(key, planId);
     var title = plan ? plan.task : '本次学习';
@@ -6644,7 +6821,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       body:
         '<form data-submit="finish-submit">' +
         '<div class="form-row"><label class="lbl">本次时长（分钟）</label>' +
-        '<input class="input" type="number" name="minutes" min="0" step="1" value="' + Math.max(0, Math.round(sec / 60)) + '" data-autofocus>' +
+        '<input class="input" type="number" name="minutes" min="0" step="1" value="' + defMin + '" data-autofocus>' +
         '<div class="hint">默认取计时结果，如有偏差可手动修正。</div></div>' +
         '<div class="form-row"><label class="lbl">掌握程度<span class="req">*</span></label>' +
         '<div class="mastery-grid" id="mastery-pick">' +
@@ -6656,15 +6833,22 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         '<div id="finish-items-box">' + finishItemsBoxHTML(key, planId) + '</div>' +
         '<textarea class="textarea" name="focus" style="margin-top:8px" placeholder="这次具体学了什么？">' +
         esc(focusNow) + '</textarea></div>' +
+        (progItems.length
+          ? '<div class="form-row"><label class="lbl">未学完项目 · 学习进度（' + progItems.length + ' 项）</label>' +
+            '<div id="finish-progress-box">' + finishProgressBoxHTML(progItems) + '</div>' +
+            '<div class="hint">每个项目独立记录进度：以最近一次保存的累计已学时长为起点，只累加本次填写的时长，' +
+            '不会重置或重复累计；选「进度档位」可快速填至对应累计进度，时长计入导入大纲的已学时长统计。</div></div>'
+          : '') +
         '<div class="form-row"><label class="lbl">备注 / 复盘</label>' +
         '<textarea class="textarea" name="note" placeholder="难点、错题、下一步计划……"></textarea></div>' +
         '<div class="modal-foot">' +
         '<button type="button" class="btn" data-act="finish-later">稍后再说</button>' +
         '<button type="submit" class="btn btn-primary">' + ic('ic-check', 16) + '提交并完成</button>' +
         '</div></form>',
-      maskClose: false
+      maskClose: false,
+      onMount: function (mask) { bindFinishProgress(mask, progItems); }
     });
-    ui.finishState = { planId: planId, key: key, sec: sec, mastery: chosen };
+    ui.finishState = { planId: planId, key: key, sec: sec, mastery: chosen, progItems: progItems };
   }
 
   /* 「设置具体项目」弹窗：dateKey 省略时默认今天（当天打卡 / 计划页 / 首页入口）。
@@ -7233,6 +7417,22 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     A.toggleItemDone(st.key, planId, itemId);
     var box = $('#finish-items-box');
     if (box) box.innerHTML = finishItemsBoxHTML(st.key, planId);
+    /* 勾选完成会改变「未学完项目」清单：重渲染进度区并保留其它项目已填值 */
+    var pbox = $('#finish-progress-box');
+    if (pbox) {
+      var minsEl = document.querySelector('.modal-mask form[data-submit="finish-submit"] [name="minutes"]');
+      var vals = {};
+      $$('.finish-prog-min', pbox).forEach(function (inp) { vals[inp.getAttribute('data-sec')] = inp.value; });
+      var items = A.finishProgressItems(st.key, st.planId, minsEl ? Number(minsEl.value) : 0);
+      pbox.innerHTML = finishProgressBoxHTML(items);
+      items.forEach(function (it) {
+        var inp = $$('.finish-prog-min', pbox).filter(function (el) {
+          return el.getAttribute('data-sec') === it.id;
+        })[0];
+        if (inp && vals[it.id] !== undefined) inp.value = vals[it.id];
+      });
+      bindFinishProgress(document.querySelector('.modal-mask'), items);
+    }
     A.renderNav();
     rerenderCurrent();
   };
@@ -7356,6 +7556,16 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       mastery: A.clamp(st.mastery || 3, 1, 5),
       note: note, createdAt: Date.now()
     });
+    /* 各未学完项目的本次已学时长独立累积保存，作为下次打卡的延续起点 */
+    var pbox = $('#finish-progress-box');
+    if (pbox) {
+      var addMap = {};
+      $$('.finish-prog-min', pbox).forEach(function (inp) {
+        var sid = inp.getAttribute('data-sec');
+        if (sid) addMap[sid] = Math.max(0, Number(inp.value) || 0);
+      });
+      A.applyFinishProgress(addMap, st.key);
+    }
     if (focus) A.setFocus(st.key, st.planId, focus);
     A.clearTimer();
     A.save();
@@ -8327,7 +8537,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         notice: (d.meta ? (d.meta.notice || '') : ''),
         sync: (d.meta && d.meta.sync) || { rev: 0, lastSyncAt: 0, lastPullAt: 0 },
         // 可选字段：仅当远端有合法目标时带上，否则留 undefined（JSON 序列化会丢弃，不覆盖本地目标）
-        countdown: (d.meta && d.meta.countdown && A.sanitizeCountdown) ? (A.sanitizeCountdown(d.meta.countdown) || undefined) : undefined
+        countdown: (d.meta && d.meta.countdown && A.sanitizeCountdown) ? (A.sanitizeCountdown(d.meta.countdown) || undefined) : undefined,
+        sectionProgress: (d.meta && d.meta.sectionProgress && A.sanitizeSectionProgress)
+          ? (A.sanitizeSectionProgress(d.meta.sectionProgress) || undefined) : undefined
       }
     };
   }
@@ -8365,7 +8577,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
             meta: {
               lastOpen: acc.meta.lastOpen, notice: acc.meta.notice,
               sync: { rev: canonical.rev + 1, lastSyncAt: Date.now(), lastPullAt: 0 },
-              countdown: acc.meta.countdown || undefined
+              countdown: acc.meta.countdown || undefined,
+              sectionProgress: acc.meta.sectionProgress || undefined
             }
           }
         };
@@ -8449,7 +8662,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
             lastOpen: (base.meta && base.meta.lastOpen) || A.today(),
             notice: (base.meta && base.meta.notice) || '',
             sync: syncMeta,
-            countdown: (A.goalOf && A.goalOf()) || undefined
+            countdown: (A.goalOf && A.goalOf()) || undefined,
+            sectionProgress: (A.sanitizeSectionProgress && base.meta && base.meta.sectionProgress)
+              ? (A.sanitizeSectionProgress(base.meta.sectionProgress) || undefined) : undefined
           }
         }
       };
