@@ -2035,6 +2035,24 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   var DEFAULT_PLAN_MINUTES = 60;
   /** 每个计划时段固定预留的空白分钟：不参与任何任务安排（45 分钟计划最多只排 40 分钟）。 */
   var PLAN_BUFFER_MIN = 5;
+  /** 同一项目内相邻课程之间的间隔：本节课预估时长的 10%，最多 5 分钟；最后一节课不加。
+      保留一位小数，避免 0.1 倍数引入浮点噪声（如 43×0.1）。 */
+  var COURSE_GAP_RATIO = 0.1, COURSE_GAP_CAP_MIN = 5;
+  function roundMin1(x) { return Math.round((Number(x) || 0) * 10) / 10; }
+  function courseGapMin(estMin) {
+    return Math.min(roundMin1(Math.max(0, Number(estMin) || 0) * COURSE_GAP_RATIO), COURSE_GAP_CAP_MIN);
+  }
+  /** 一组有序课程（同一项目）的时长明细：base=纯课程时长，gap=相邻间隔之和，total=计入总时长。
+      仅「后面仍有下一节课」的课程计入间隔，最后一节课不加；单节课 gap=0。 */
+  function courseGapBreakdown(entries) {
+    var base = 0, gap = 0, n = entries.length;
+    for (var i = 0; i < n; i++) {
+      var m = Math.max(0, Number(entries[i].estMin) || 0);
+      base += m;
+      if (i < n - 1) gap += courseGapMin(m);
+    }
+    return { base: roundMin1(base), gap: roundMin1(gap), total: roundMin1(base + gap), count: n };
+  }
   /** 单个计划时段的「可安排时长」= 有效时段 − 预留空白，下限 0。
       与 planRequiredMin 的区别：后者是完成度口径的「计划时段时长」，不扣空白；
       排期与 ETA 一律只用 planScheduleMin，避免「显示 45 分钟却按 45 分钟排满」。 */
@@ -3141,14 +3159,17 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var d = store.days[key];
     return (d && d.done && d.done[planId]) ? d.done[planId] : {};
   }
-  /** 选中章节小节的预估总分钟（累加各小节 estMin） */
-  function estMinutesOf(key, planId) {
-    var total = 0;
-    daySel(key, planId).forEach(function (sid) {
+  /** 选中章节小节的时长明细（含同一项目内相邻课程的间隔，末节不加） */
+  function estBreakdownOf(ids) {
+    var entries = asArray(ids).map(function (sid) {
       var f = findSection(sid);
-      if (f) total += f.section.estMin || 0;
-    });
-    return total;
+      return f && (f.section.estMin || 0) > 0 ? { estMin: f.section.estMin } : null;
+    }).filter(Boolean);
+    return courseGapBreakdown(entries);
+  }
+  /** 选中章节小节的计入总分钟（含相邻课程间隔） */
+  function estMinutesOf(key, planId) {
+    return estBreakdownOf(daySel(key, planId)).total;
   }
   /** 今日项目总数（选中章节小节 + 手动项） */
   function itemTotalCount(key, planId) {
@@ -3486,7 +3507,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       // 失败时回滚游标，保证 no-plan / far 之后的下游任务仍从原位置起算
       var snap = { cur: cur, caps: caps, slotIdx: slotIdx, slotLeft: slotLeft, pk: curPlanKey };
       daysScanned = 0;
-      var need = it.remaining, canSplit = null, segs = [], guard = 0;
+      var need = roundMin1(it.remaining + (it.gapMin || 0)), canSplit = null, segs = [], guard = 0;
       var startKey = null, finishKey = null, ok = true;
 
       while (need > 0) {
@@ -3509,9 +3530,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           continue;
         }
         // 全新时段也装不下整个任务 → 判定是否允许拆分（只对整项任务判一次）
-        if (canSplit === null) canSplit = (it.remaining > slot.cap / 2);
+        if (canSplit === null) canSplit = (need > slot.cap / 2);
         if (canSplit) {
-          var take = Math.min(need, slotLeft);
+          var take = roundMin1(Math.min(need, slotLeft));
           segs.push({ date: cur, planId: slot.planId, startTime: slot.startTime, endTime: slot.endTime, cap: slot.cap, min: take });
           slotLeft -= take; need -= take;
           if (!startKey) startKey = cur;
@@ -3550,13 +3571,28 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           flat.push({ id: s.id, chapterId: ch.id, title: s.title, remaining: s.done ? 0 : (s.estMin || 0), estMin: s.estMin || 0, planIds: effectiveNodePlanIds('section', s.id, sub.subject, ch.id) });
         });
       });
+      /* 同一项目（有效计划集合相同）内，待完成课程按大纲顺序相邻时：
+         前 n−1 节各自加 courseGapMin（10%，封顶 5 分钟），末节不加；
+         跨项目边界（planIds 不同）不加间隔。间隔并入排期需求，不计入 remainingMin。 */
+      var activeByProject = {};
+      flat.forEach(function (it, i) {
+        if (it.remaining <= 0 || asArray(it.planIds).length === 0) return;
+        var pk = asArray(it.planIds).join(',');
+        (activeByProject[pk] = activeByProject[pk] || []).push(i);
+      });
+      Object.keys(activeByProject).forEach(function (pk) {
+        var idxs = activeByProject[pk];
+        for (var k = 0; k < idxs.length - 1; k++) {
+          flat[idxs[k]].gapMin = courseGapMin(flat[idxs[k]].remaining);
+        }
+      });
       var sched = scheduleChain(flat);
       var secById = {};
       sched.forEach(function (r, i) {
         var s = flat[i];
         var eta = {
           kind: 'section', ref: s.id, title: s.title, subject: sub.subject, chapterId: s.chapterId, estMin: s.estMin, remainingMin: s.remaining,
-          boundPlans: asArray(s.planIds).length,
+          gapMin: s.gapMin || 0, boundPlans: asArray(s.planIds).length,
           startDate: r.startDate, startDateISO: fmtDateISO(r.startDate),
           etaDate: r.etaDate, etaDateISO: r.etaDate ? fmtDateISO(r.etaDate) : '',
           dailyAvgMin: r.dailyAvgMin, estDays: r.estDays, status: r.status,
@@ -4236,6 +4272,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     DEFAULT_PLAN_MINUTES: DEFAULT_PLAN_MINUTES, planRequiredMin: planRequiredMin, completionPct: completionPct,
     // 排期时段（预留空白 / 可安排容量）
     PLAN_BUFFER_MIN: PLAN_BUFFER_MIN, planScheduleMin: planScheduleMin,
+    COURSE_GAP_RATIO: COURSE_GAP_RATIO, COURSE_GAP_CAP_MIN: COURSE_GAP_CAP_MIN,
+    courseGapMin: courseGapMin, courseGapBreakdown: courseGapBreakdown,
     planSlotCapsOnForIds: planSlotCapsOnForIds, planTimeCompare: planTimeCompare,
     // 数据
     store: store, save: saveStore, loadStoreObject: loadStoreObject, storageOK: storageOK,
@@ -4263,7 +4301,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     subjectPlanMinOn: subjectPlanMinOn, subjectDailyAvgMin: subjectDailyAvgMin,
     subjectETAs: subjectETAs, nodeETAs: nodeETAs, planEtaFor: planEtaFor,
     daySel: daySel, dayManuals: dayManuals, dayDoneMap: dayDoneMap,
-    estMinutesOf: estMinutesOf, itemTotalCount: itemTotalCount, itemDoneCount: itemDoneCount,
+    estMinutesOf: estMinutesOf, estBreakdownOf: estBreakdownOf,
+    itemTotalCount: itemTotalCount, itemDoneCount: itemDoneCount,
     setDayItems: setDayItems, toggleItemDone: toggleItemDone,
     // 明日规划（提前安排次日，独立于当天打卡数据）
     aheadOf: aheadOf, setAhead: setAhead,
@@ -4771,9 +4810,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     // openSel 仅用于「待完成」计数/预估；展示仍包含已完成（标记 done 即可，不隐藏）
     var openSel = sel.filter(function (sid) { return !A.isSectionDone(sid); });
-    var estMin = openSel.reduce(function (sum, sid) {
-      var f = A.findSection(sid); return sum + (f ? (f.section.estMin || 0) : 0);
-    }, 0);
+    var estBd = A.estBreakdownOf(openSel);
+    var estMin = estBd.total;
     var rows = sel.map(function (sid) {
       var f = A.findSection(sid);
       if (!f) return '';
@@ -4790,7 +4828,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     return '<div class="today-items">' +
       '<div class="today-items-head"><span class="fl">' + esc(label) + '</span>' +
-      '<span class="today-items-meta">待完成 ' + openSel.length + ' 节 · 预估 ' + estMin + ' 分钟</span></div>' +
+      '<span class="today-items-meta">待完成 ' + openSel.length + ' 节 · 预估 ' + estMin + ' 分钟' +
+      (estBd.gap > 0 ? '（含间隔 ' + estBd.gap + ' 分钟）' : '') + '</span></div>' +
       '<div class="today-items-list">' + rows + '</div>' +
       (focus ? '<div class="plan-focus" style="margin-top:6px"><span class="fl">补充：</span>' + esc(focus) + '</div>' : '') +
       '</div>';
@@ -4996,7 +5035,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       ' value="' + esc(etaValue) + '" placeholder="暂无预计完成时间">' +
       etaBadgeHTML(eta) +
       '<div class="hint">按「导入大纲」页同一套排期口径（计划时段预留 ' + A.PLAN_BUFFER_MIN +
-      ' 分钟空白）自动推算；未导入章节、未关联计划或暂不可估算时留空。</div>' +
+      ' 分钟空白、同一项目相邻课程计入间隔）自动推算；未导入章节、未关联计划或暂不可估算时留空。</div>' +
       '</div>' +
       itemsHTML +
       (!nItems ? '<div class="plan-note" style="margin-top:10px">还没选' + esc(rel) +
@@ -6285,7 +6324,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       var extra = '';
       // 逐节/逐章：额外显示链式起点（本任务首个时段所在日期）
       if ((eta.kind === 'section' || eta.kind === 'chapter') && eta.startDateISO) extra = ' · 起于 ' + A.fmtDateCN(eta.startDate, false);
-      sub = '剩 ' + eta.remainingMin + ' 分 · 日均可用 ' + eta.dailyAvgMin + ' 分 · 约 ' + eta.estDays + ' 天' + extra;
+      var gapTip = (eta.kind === 'section' && eta.gapMin > 0) ? '（含间隔 ' + eta.gapMin + ' 分）' : '';
+      sub = '剩 ' + eta.remainingMin + ' 分' + gapTip + ' · 日均可用 ' + eta.dailyAvgMin + ' 分 · 约 ' + eta.estDays + ' 天' + extra;
     }
     return '<div class="eta-badge eta-' + cls + '">' +
       '<span class="eta-date">' + lbl + '</span>' +
@@ -6410,7 +6450,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       '<span class="card-desc">按绑定计划的时段逐节点推算 · 每段预留 5 分钟空白</span></div>' +
       '<div class="chip-row" style="margin:0 0 12px"><button class="btn btn-sm" data-act="eta-toggle-all"><span class="tgl-label">一键展开</span></button></div>' +
       '<div class="eta-list" id="eta-list">' + groups + '</div>' +
-      '<div class="hint" style="padding:8px 4px 0">未关联时按「计划科目」自动匹配（学科 → 大章 → 小节 逐层继承）；点「关联」可手动指定某节点对应的计划，覆盖上级继承。默认仅显示到大章，点「一键展开」查看各小节。排期以时段为最小单位：每个计划时段固定预留 5 分钟空白（45 分钟计划最多排 40 分钟），任务不占用上一段的剩余空白，超过时段一半可用时长的任务才跨时段拆分。</div>' +
+      '<div class="hint" style="padding:8px 4px 0">未关联时按「计划科目」自动匹配（学科 → 大章 → 小节 逐层继承）；点「关联」可手动指定某节点对应的计划，覆盖上级继承。默认仅显示到大章，点「一键展开」查看各小节。排期以时段为最小单位：每个计划时段固定预留 5 分钟空白（45 分钟计划最多排 40 分钟），任务不占用上一段的剩余空白，超过时段一半可用时长的任务才跨时段拆分；同一项目内相邻课程之间计入 10% 间隔（最多 ' + A.COURSE_GAP_CAP_MIN + ' 分钟），最后一节课不加，跨项目不加间隔。</div>' +
     '</div>';
   }
 
@@ -6707,17 +6747,21 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         '<button class="pick-x" data-act="items-remove-manual" data-v="' + esc(m.id) + '" aria-label="移除">✕</button></div>';
     }).join('');
 
-    // 预估时间提示：口径与 ETA 排期一致 —— 计划时段固定预留 5 分钟空白，不参与任务安排
-    var estMin = st.sel.reduce(function (sum, sid) { var f = A.findSection(sid); return sum + (f ? f.section.estMin : 0); }, 0);
+    // 预估时间提示：口径与 ETA 排期一致 —— 计划时段预留 5 分钟空白，同一项目相邻课程加间隔
+    var estBd = A.estBreakdownOf(st.sel);
+    var estMin = estBd.total;
     var spanMin = plan ? A.planScheduleMin(plan) : 0;
     var estHTML = '';
     if (estMin > 0 && plan) {
       var over = estMin > spanMin;
       estHTML = '<div class="est-box ' + (over ? 'over' : 'ok') + '">' +
-        '<div><b>预估总时长 ' + estMin + ' 分钟</b> · 计划时段 ' + esc(plan.startTime) + '–' + esc(plan.endTime) +
+        '<div><b>预估总时长 ' + estMin + ' 分钟</b>' +
+        (estBd.gap > 0 ? '（课程 ' + estBd.base + ' 分 + 相邻间隔 ' + estBd.gap + ' 分）' : '') +
+        ' · 计划时段 ' + esc(plan.startTime) + '–' + esc(plan.endTime) +
         '（可安排 ' + spanMin + ' 分钟，已预留 ' + A.PLAN_BUFFER_MIN + ' 分钟空白）</div>' +
         (over ? '<div class="est-warn">⚠ 预估超出可安排时长，请减少项目或调整计划时段</div>'
-              : '<div class="est-ok">✓ 可在计划时段内完成</div>') + '</div>';
+              : '<div class="est-ok">✓ 可在计划时段内完成</div>') +
+        '<div style="opacity:.8">同一项目相邻课程间隔 = 本节课预估时长的 10%，最多 ' + A.COURSE_GAP_CAP_MIN + ' 分钟；最后一节课不加。</div></div>';
     }
 
     var noCh = allChapters.length ? '' : '<div class="hint" style="margin-bottom:10px">还没有导入章节大纲，去「导入大纲」页上传 Excel。也可先用下方手动补充添加项目。</div>';
